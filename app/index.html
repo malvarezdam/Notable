@@ -44,5 +44,19 @@
   </head>
   <body>
     <p id="splash">Cargando Notable…</p>
+    <script>
+      // El idioma elegido o, si no hay, el del dispositivo (igual que en `layout.rs`).
+      (function () {
+        var lang = null;
+        try {
+          lang = localStorage.getItem("lang");
+        } catch (e) {}
+        lang = lang || navigator.language || "en";
+        if (!/^es/i.test(lang)) {
+          document.documentElement.lang = "en";
+          document.getElementById("splash").textContent = "Loading Notable…";
+        }
+      })();
+    </script>
   </body>
 </html>

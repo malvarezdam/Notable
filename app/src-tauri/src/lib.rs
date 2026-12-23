@@ -6,6 +6,7 @@ mod sync;
 use std::sync::Mutex;
 
 use notable_api::{Account, Change, Destination, Screen};
+use notable_i18n::{Lang, set_lang, t, tf};
 use notable_sync::{SignUp, Supabase};
 use tauri::{Manager, State};
 
@@ -21,10 +22,16 @@ fn with<T>(
     state: &State<'_, AppState>,
     f: impl FnOnce(&mut Data) -> state::Result<T>,
 ) -> state::Result<T> {
-    let mut guard = state.0.lock().map_err(|_| "estado bloqueado".to_owned())?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| t!("estado bloqueado", "state is locked").to_owned())?;
     match guard.as_mut() {
         Ok(data) => f(data),
-        Err(e) => Err(format!("no se pudo abrir la base de datos: {e}")),
+        Err(e) => Err(tf!(
+            "no se pudo abrir la base de datos: {e}",
+            "could not open the database: {e}"
+        )),
     }
 }
 
@@ -129,6 +136,18 @@ fn update(
     self::change(&state, &sync, |d| d.update(&id, change))
 }
 
+/// Idioma de los mensajes: la interfaz lo manda al abrir y cada vez que se cambia.
+#[tauri::command]
+fn set_language(lang: String, sync: State<'_, SyncHandle>) {
+    if let Some(lang) = Lang::from_code(&lang) {
+        set_lang(lang);
+    }
+    // El último error quedó escrito en el idioma anterior.
+    if !sync.info().error.is_empty() {
+        sync.now();
+    }
+}
+
 // ------------------------------------------------------------------ cuenta
 
 /// Estado de la cuenta para el indicador y el panel.
@@ -185,12 +204,17 @@ async fn sign_up(
         SignUp::Session(session) => {
             with(&state, |d| d.signed_in(&session))?;
             sync.now();
-            Ok("Cuenta creada. Ya estás sincronizando.".into())
+            Ok(t!(
+                "Cuenta creada. Ya estás sincronizando.",
+                "Account created. You are now syncing."
+            )
+            .into())
         }
-        SignUp::ConfirmEmail => Ok(
-            "Te enviamos un correo para confirmar la cuenta. Ábrelo y después pulsa «Entrar»."
-                .into(),
-        ),
+        SignUp::ConfirmEmail => Ok(t!(
+            "Te enviamos un correo para confirmar la cuenta. Ábrelo y después pulsa «Entrar».",
+            "We sent you an email to confirm the account. Open it and then press “Sign in”."
+        )
+        .into()),
     }
 }
 
@@ -219,7 +243,8 @@ async fn change_password(
     state: State<'_, AppState>,
     sync: State<'_, SyncHandle>,
 ) -> state::Result<String> {
-    let session = with(&state, |d| d.session())?.ok_or("Primero inicia sesión.")?;
+    let session =
+        with(&state, |d| d.session())?.ok_or(t!("Primero inicia sesión.", "Sign in first."))?;
     let fresh = blocking(move || {
         Supabase::default()
             .change_password(&session.email, &current, &password)
@@ -228,10 +253,11 @@ async fn change_password(
     .await?;
     with(&state, |d| d.store_session(Some(&fresh)))?;
     sync.now();
-    Ok(
-        "Contraseña cambiada. En tus otros dispositivos puede que debas entrar con la nueva."
-            .into(),
+    Ok(t!(
+        "Contraseña cambiada. En tus otros dispositivos puede que debas entrar con la nueva.",
+        "Password changed. You may need to sign in with the new one on your other devices."
     )
+    .into())
 }
 
 /// Pide el código para recuperar una contraseña olvidada. Devuelve un mensaje para mostrar.
@@ -243,7 +269,11 @@ async fn send_recovery(email: String) -> state::Result<String> {
             .map_err(|e| e.to_string())
     })
     .await?;
-    Ok("Si hay una cuenta con ese correo, te enviamos un código. Revisa también el spam.".into())
+    Ok(t!(
+        "Si hay una cuenta con ese correo, te enviamos un código. Revisa también el spam.",
+        "If there is an account with that email, we sent you a code. Check your spam folder too."
+    )
+    .into())
 }
 
 /// Cambia una contraseña olvidada con el código del correo y deja la sesión iniciada.
@@ -263,7 +293,11 @@ async fn reset_password(
     .await?;
     with(&state, |d| d.signed_in(&session))?;
     sync.now();
-    Ok("Contraseña cambiada. Ya iniciaste sesión.".into())
+    Ok(t!(
+        "Contraseña cambiada. Ya iniciaste sesión.",
+        "Password changed. You are now signed in."
+    )
+    .into())
 }
 
 #[tauri::command]
@@ -284,13 +318,17 @@ async fn export_backup(
     use tauri_plugin_fs::{FsExt, OpenOptions};
 
     let json = with(&state, |d| d.export_backup())?;
-    let name = format!("notable-respaldo-{}.json", today());
+    let name = tf!(
+        "notable-respaldo-{}.json",
+        "notable-backup-{}.json",
+        today()
+    );
     let handle = app.clone();
     let path = blocking(move || {
         Ok(handle
             .dialog()
             .file()
-            .add_filter("Respaldo de Notable", &["json"])
+            .add_filter(t!("Respaldo de Notable", "Notable backup"), &["json"])
             .set_file_name(name)
             .blocking_save_file())
     })
@@ -300,14 +338,21 @@ async fn export_backup(
     };
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    let mut file = app
-        .fs()
-        .open(path, options)
-        .map_err(|e| format!("no se pudo crear el archivo: {e}"))?;
+    let mut file = app.fs().open(path, options).map_err(|e| {
+        tf!(
+            "no se pudo crear el archivo: {e}",
+            "could not create the file: {e}"
+        )
+    })?;
     file.write_all(json.as_bytes())
         .and_then(|()| file.flush())
-        .map_err(|e| format!("no se pudo escribir el respaldo: {e}"))?;
-    Ok(Some("Respaldo guardado.".into()))
+        .map_err(|e| {
+            tf!(
+                "no se pudo escribir el respaldo: {e}",
+                "could not write the backup: {e}"
+            )
+        })?;
+    Ok(Some(t!("Respaldo guardado.", "Backup saved.").into()))
 }
 
 /// Importa un respaldo elegido por el usuario, sin borrar nada. Devuelve un mensaje, o `None` si
@@ -326,20 +371,23 @@ async fn import_backup(
         Ok(handle
             .dialog()
             .file()
-            .add_filter("Respaldo de Notable", &["json"])
+            .add_filter(t!("Respaldo de Notable", "Notable backup"), &["json"])
             .blocking_pick_file())
     })
     .await?;
     let Some(path) = path else {
         return Ok(None);
     };
-    let json = app
-        .fs()
-        .read_to_string(path)
-        .map_err(|e| format!("no se pudo leer el archivo: {e}"))?;
+    let json = app.fs().read_to_string(path).map_err(|e| {
+        tf!(
+            "no se pudo leer el archivo: {e}",
+            "could not read the file: {e}"
+        )
+    })?;
     let count = change(&state, &sync, |d| d.import_backup(&json))?;
-    Ok(Some(format!(
-        "Respaldo importado ({count} elementos). No se borró nada de lo que ya tenías."
+    Ok(Some(tf!(
+        "Respaldo importado ({count} elementos). No se borró nada de lo que ya tenías.",
+        "Backup imported ({count} items). Nothing you already had was deleted."
     )))
 }
 
@@ -369,6 +417,7 @@ pub fn run() {
             destinations,
             move_to,
             update,
+            set_language,
             account,
             sign_in,
             sign_up,

@@ -81,8 +81,8 @@ impl Supabase {
         new: &str,
     ) -> Result<Session, SyncError> {
         let session = self.sign_in(email, current).map_err(|e| match e {
-            SyncError::Rejected(m) | SyncError::Auth(m) if m == WRONG_CREDENTIALS => {
-                SyncError::Rejected("La contraseña actual no es correcta.".to_owned())
+            SyncError::Rejected(m) | SyncError::Auth(m) if m == wrong_credentials() => {
+                SyncError::Rejected(wrong_current_password().to_owned())
             }
             e => e,
         })?;
@@ -102,14 +102,12 @@ impl Supabase {
     /// El código se gasta al comprobarlo, así que el largo mínimo se revisa antes.
     pub fn reset_password(&self, email: &str, code: &str, new: &str) -> Result<Session, SyncError> {
         if new.chars().count() < MIN_PASSWORD {
-            return Err(SyncError::Rejected(WEAK_PASSWORD.to_owned()));
+            return Err(SyncError::Rejected(weak_password().to_owned()));
         }
         let body = json!({ "type": "recovery", "email": email.trim(), "token": code.trim() });
         let session = session_from(self.auth_post("verify", &body)?)?;
         self.set_password(&session, new).map_err(|e| match e {
-            SyncError::Rejected(m) | SyncError::Auth(m) => SyncError::Rejected(format!(
-                "{m} Pide un código nuevo para intentarlo otra vez."
-            )),
+            SyncError::Rejected(m) | SyncError::Auth(m) => SyncError::Rejected(ask_new_code(&m)),
             e => e,
         })?;
         Ok(session)
@@ -150,9 +148,7 @@ impl Supabase {
             .set("apikey", &self.key)
             .send_json(body.clone());
         match response {
-            Ok(r) => r
-                .into_json()
-                .map_err(|e| SyncError::Rejected(format!("respuesta inválida: {e}"))),
+            Ok(r) => r.into_json().map_err(invalid_response),
             Err(e) => Err(map_error(e, true)),
         }
     }
@@ -221,9 +217,7 @@ impl Remote for SupabaseRemote<'_> {
                 }
                 req.call()
             })?;
-            let page: Vec<ItemRow> = response
-                .into_json()
-                .map_err(|e| SyncError::Rejected(format!("respuesta inválida: {e}")))?;
+            let page: Vec<ItemRow> = response.into_json().map_err(invalid_response)?;
             let count = page.len();
             for item in page {
                 rows.push(to_remote(item)?);
@@ -427,7 +421,7 @@ mod tests {
         let error = Supabase::new(&url, "k")
             .reset_password("a@b.cl", "123456", "corta")
             .unwrap_err();
-        assert_eq!(error.to_string(), WEAK_PASSWORD);
+        assert_eq!(error.to_string(), weak_password());
         assert!(server.join().unwrap().is_empty());
     }
 

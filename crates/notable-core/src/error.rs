@@ -1,5 +1,7 @@
 use std::fmt;
 
+use notable_i18n::{t, tf};
+
 use crate::NodeId;
 
 /// Configuración de nota inválida.
@@ -14,10 +16,19 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let msg = match self {
-            Self::NotFinite => "la escala tiene valores no numéricos",
-            Self::EmptyScale => "la nota mínima debe ser menor que la máxima",
-            Self::PassOutOfScale => "la nota de aprobación debe estar dentro de la escala",
-            Self::TooManyDecimals => "demasiados decimales",
+            Self::NotFinite => t!(
+                "la escala tiene valores no numéricos",
+                "the scale has non-numeric values"
+            ),
+            Self::EmptyScale => t!(
+                "la nota mínima debe ser menor que la máxima",
+                "the lowest grade must be below the highest"
+            ),
+            Self::PassOutOfScale => t!(
+                "la nota de aprobación debe estar dentro de la escala",
+                "the passing grade must be within the scale"
+            ),
+            Self::TooManyDecimals => t!("demasiados decimales", "too many decimals"),
         };
         f.write_str(msg)
     }
@@ -56,21 +67,39 @@ pub enum TreeError {
 impl fmt::Display for TreeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotFound(id) => write!(f, "no existe el nodo {id}"),
-            Self::DuplicateId(id) => write!(f, "id repetido: {id}"),
-            Self::MissingParent { node, parent } => {
-                write!(f, "el nodo {node} apunta a un padre inexistente {parent}")
+            Self::NotFound(id) => {
+                f.write_str(&tf!("no existe el nodo {id}", "item {id} does not exist"))
             }
-            Self::Cycle(id) => write!(f, "el nodo {id} quedaría dentro de sí mismo"),
-            Self::Deleted(id) => write!(f, "el nodo {id} está borrado"),
-            Self::NotALeaf(id) => write!(f, "el nodo {id} tiene hijos; su nota se calcula"),
-            Self::NotAnAncestor { node, base } => {
-                write!(f, "{base} no es un ancestro de {node}")
+            Self::DuplicateId(id) => f.write_str(&tf!("id repetido: {id}", "duplicate id: {id}")),
+            Self::MissingParent { node, parent } => f.write_str(&tf!(
+                "el nodo {node} apunta a un padre inexistente {parent}",
+                "item {node} points to a missing parent {parent}"
+            )),
+            Self::Cycle(id) => f.write_str(&tf!(
+                "el nodo {id} quedaría dentro de sí mismo",
+                "item {id} would end up inside itself"
+            )),
+            Self::Deleted(id) => {
+                f.write_str(&tf!("el nodo {id} está borrado", "item {id} is deleted"))
             }
-            Self::EmptyName => f.write_str("el nombre no puede estar vacío"),
-            Self::InvalidNumber => f.write_str("número inválido"),
-            Self::Config(e) => write!(f, "configuración de nota inválida: {e}"),
-            Self::InvalidRule => f.write_str("regla inválida"),
+            Self::NotALeaf(id) => f.write_str(&tf!(
+                "el nodo {id} tiene hijos; su nota se calcula",
+                "item {id} has contents; its grade is calculated"
+            )),
+            Self::NotAnAncestor { node, base } => f.write_str(&tf!(
+                "{base} no es un ancestro de {node}",
+                "{base} is not above {node}"
+            )),
+            Self::EmptyName => f.write_str(t!(
+                "el nombre no puede estar vacío",
+                "the name cannot be empty"
+            )),
+            Self::InvalidNumber => f.write_str(t!("número inválido", "invalid number")),
+            Self::Config(e) => f.write_str(&tf!(
+                "configuración de nota inválida: {e}",
+                "invalid grade settings: {e}"
+            )),
+            Self::InvalidRule => f.write_str(t!("regla inválida", "invalid rule")),
         }
     }
 }

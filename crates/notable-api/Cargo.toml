@@ -8,4 +8,5 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+notable-i18n = { path = "../notable-i18n" }
 serde = { version = "1.0.229", features = ["derive"] }

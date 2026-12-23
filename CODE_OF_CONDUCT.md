@@ -1,5 +1,7 @@
 # Código de conducta
 
+**Español** · [English](CODE_OF_CONDUCT.en.md)
+
 Queremos que participar en Notable sea una experiencia buena para todos, sin importar
 experiencia, edad, identidad, origen, apariencia, discapacidad o cualquier otra característica.
 

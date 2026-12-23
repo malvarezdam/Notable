@@ -1,6 +1,7 @@
 //! Interfaz de Notable. No calcula nada: le pide a la app (comandos Tauri) la pantalla ya lista
 //! y le avisa de cada cambio; después de cada cambio vuelve a pedir la pantalla.
 
+mod layout;
 #[cfg(feature = "web")]
 mod web;
 
@@ -11,14 +12,20 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use notable_api::{
     Account, Change, Destination, Details, ExemptionSettings, FactorSettings, GoalKind,
-    MinimumSettings, Mode, ReplaceSettings, RulesSettings, Scale, ScaleSettings, Screen,
-    SyncStatus, format_grade, format_number, parse_grade,
+    MinimumSettings, Mode, ReplaceSettings, RulesSettings, Scale, ScaleSettings, Screen, SortBy,
+    SyncStatus, format_grade, format_number, localize, parse_grade, sort_items,
 };
+use notable_i18n::{Lang, t, tf};
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use wasm_bindgen::JsCast;
 #[cfg(not(feature = "web"))]
 use wasm_bindgen::prelude::*;
+
+use layout::{
+    LanguageSelect, ListBar, NavButton, Sidebar, Toggled, dock_fits, load, nav_fits, save,
+    starts_open, toggle_panel,
+};
 
 // ------------------------------------------------------------------ comandos
 
@@ -142,6 +149,17 @@ struct Ctx {
     account_open: RwSignal<bool>,
     /// Nodo que se está moviendo (id, nombre): abre el diálogo "Mover a…".
     moving: RwSignal<Option<(String, String)>>,
+    /// Idioma: al cambiar se vuelve a dibujar todo.
+    lang: RwSignal<Lang>,
+    /// Panel de navegación abierto, y lo que se desplegó a mano en él.
+    nav: RwSignal<bool>,
+    nav_toggled: RwSignal<Toggled>,
+    sort: RwSignal<SortBy>,
+    /// Ver como tarjetas: en el inicio y en lo demás se elige por separado.
+    cards_home: RwSignal<bool>,
+    cards_inside: RwSignal<bool>,
+    /// Fila que se está arrastrando.
+    dragging: RwSignal<Option<String>>,
 }
 
 impl Ctx {
@@ -164,11 +182,37 @@ impl Ctx {
     }
 
     fn go(self, view: Option<String>) {
-        if view != self.view.get_untracked() {
+        // Los paneles que no caben al lado se cierran al ir a otra parte.
+        if view != self.view.get_untracked() && !dock_fits() {
             self.settings.set(false);
+        }
+        if !nav_fits() {
+            self.nav.set(false);
         }
         self.view.set(view);
         self.reload();
+    }
+
+    fn at_home(self) -> bool {
+        self.screen.with(|s| s.path.is_empty())
+    }
+
+    fn cards(self) -> bool {
+        if self.at_home() {
+            self.cards_home.get()
+        } else {
+            self.cards_inside.get()
+        }
+    }
+
+    fn set_cards(self, cards: bool) {
+        let (signal, key) = if self.at_home() {
+            (self.cards_home, "view.home")
+        } else {
+            (self.cards_inside, "view.inside")
+        };
+        signal.set(cards);
+        save(key, if cards { "cards" } else { "list" });
     }
 
     fn error(self, message: String) {
@@ -226,11 +270,15 @@ impl Ctx {
 
 // ------------------------------------------------------------------ tema
 
-const THEMES: [(&str, &str); 3] = [
-    ("", "Tema: sistema"),
-    ("light", "Tema: claro"),
-    ("dark", "Tema: oscuro"),
-];
+const THEMES: [&str; 3] = ["", "light", "dark"];
+
+fn theme_label(theme: &str) -> &'static str {
+    match theme {
+        "light" => t!("Tema: claro", "Theme: light"),
+        "dark" => t!("Tema: oscuro", "Theme: dark"),
+        _ => t!("Tema: sistema", "Theme: system"),
+    }
+}
 
 fn storage() -> Option<web_sys::Storage> {
     window().local_storage().ok().flatten()
@@ -262,16 +310,23 @@ fn App() -> impl IntoView {
         view: RwSignal::new(None),
         screen: RwSignal::new(Screen::default()),
         toast: RwSignal::new(None),
-        settings: RwSignal::new(false),
+        settings: RwSignal::new(starts_open("settings", dock_fits())),
         account: RwSignal::new(Account::default()),
         account_open: RwSignal::new(false),
         moving: RwSignal::new(None),
+        lang: RwSignal::new(layout::start_language()),
+        nav: RwSignal::new(starts_open("nav", nav_fits())),
+        nav_toggled: RwSignal::new(Toggled::new()),
+        sort: RwSignal::new(SortBy::from_code(&load("sort").unwrap_or_default())),
+        cards_home: RwSignal::new(load("view.home").as_deref() != Some("list")),
+        cards_inside: RwSignal::new(load("view.inside").as_deref() == Some("cards")),
+        dragging: RwSignal::new(None),
     };
     provide_context(ctx);
     #[cfg(feature = "web")]
     web::start();
-    ctx.reload();
-    ctx.poll_account();
+    layout::follow_window_size(ctx);
+    layout::send_language(ctx);
     // El estado de la sincronización se consulta seguido (es local y barato).
     set_interval(move || ctx.poll_account(), Duration::from_secs(4));
     // Al volver la conexión, sincronizar al tiro.
@@ -279,28 +334,97 @@ fn App() -> impl IntoView {
         ctx.run("sync_now", NoArgs {}, |ctx| ctx.poll_account());
     });
 
+    // Los textos se eligen al dibujar: al cambiar el idioma se dibuja todo de nuevo.
+    move || {
+        ctx.lang.track();
+        view! { <Shell /> }
+    }
+}
+
+/// Barra superior, navegación a la izquierda, contenido al centro y ajustes a la derecha. En
+/// pantallas angostas los costados se abren encima o arriba de la lista.
+#[component]
+fn Shell() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    // Los ajustes se vuelven a crear al pasar a otro nodo.
+    let current = Memo::new(move |_| {
+        ctx.screen
+            .with(|s| s.current.as_ref().map(|c| c.id.clone()))
+    });
+    let settings_for = Memo::new(move |_| current.get().filter(|_| ctx.settings.get()));
+
     view! {
-        <main>
-            <header>
-                <BackButton />
-                <Crumbs />
+        <header class="topbar">
+            <NavButton />
+            <BackButton />
+            <Crumbs />
+            <div class="tools">
                 <SyncButton />
+                <LanguageSelect />
                 <ThemeButton />
-            </header>
-            <Show when=move || ctx.account_open.get()>
-                <AccountPanel />
+            </div>
+        </header>
+        <div class="shell">
+            <Show when=move || ctx.nav.get()>
+                <Sidebar />
             </Show>
-            <Summary />
-            <Show when=move || ctx.settings.get()>
-                <SettingsPanel />
-            </Show>
-            <Children />
-            <AddForm />
-        </main>
+            <main>
+                <div class="content" class:docked=move || settings_for.with(Option::is_some)>
+                    <div class="head">
+                        <Summary />
+                    </div>
+                    {move || settings_for.get().map(|_| view! { <SettingsPanel /> })}
+                    <div class="body">
+                        <ListBar />
+                        <Children />
+                        <AddForm />
+                    </div>
+                </div>
+            </main>
+        </div>
+        <Show when=move || ctx.account_open.get()>
+            <AccountDialog />
+        </Show>
         <Show when=move || ctx.moving.with(Option::is_some)>
             <MoveDialog />
         </Show>
         <ToastView />
+    }
+}
+
+/// Cierra un diálogo con Escape mientras está abierto.
+fn close_on_escape(close: impl Fn() + 'static) {
+    let listener = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" {
+            close();
+        }
+    });
+    on_cleanup(move || listener.remove());
+}
+
+#[component]
+fn AccountDialog() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let close = move || ctx.account_open.set(false);
+    close_on_escape(close);
+    let title = t!("Cuenta y respaldo", "Account and backup");
+    view! {
+        <div class="backdrop" on:click=move |_| close()>
+            <section
+                class="dialog wide"
+                role="dialog"
+                aria-label=title
+                on:click=|ev| ev.stop_propagation()
+            >
+                <div class="dialog-head">
+                    <h2>{title}</h2>
+                    <button class="icon" title=t!("Cerrar", "Close") aria-label=t!("Cerrar", "Close") on:click=move |_| close()>
+                        "✕"
+                    </button>
+                </div>
+                <AccountPanel />
+            </section>
+        </div>
     }
 }
 
@@ -310,11 +434,11 @@ fn SyncButton() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let look = move || {
         ctx.account.with(|a| match a.status {
-            SyncStatus::SignedOut => ("☁", "Cuenta", "sync off"),
-            SyncStatus::Syncing => ("⟳", "Sincronizando", "sync busy"),
-            SyncStatus::Synced if a.pending > 0 => ("☁", "Pendiente", "sync busy"),
-            SyncStatus::Synced => ("☁", "Al día", "sync ok"),
-            SyncStatus::Offline => ("☁", "Sin conexión", "sync warn"),
+            SyncStatus::SignedOut => ("☁", t!("Cuenta", "Account"), "sync off"),
+            SyncStatus::Syncing => ("⟳", t!("Sincronizando", "Syncing"), "sync busy"),
+            SyncStatus::Synced if a.pending > 0 => ("☁", t!("Pendiente", "Pending"), "sync busy"),
+            SyncStatus::Synced => ("☁", t!("Al día", "Up to date"), "sync ok"),
+            SyncStatus::Offline => ("☁", t!("Sin conexión", "Offline"), "sync warn"),
             SyncStatus::Error => ("⚠", "Error", "sync warn"),
         })
     };
@@ -371,7 +495,13 @@ fn AccountPanel() -> impl IntoView {
             password: password.get_untracked(),
         };
         if args.email.trim().is_empty() || args.password.is_empty() {
-            note.set(Some("Escribe tu correo y una contraseña.".into()));
+            note.set(Some(
+                t!(
+                    "Escribe tu correo y una contraseña.",
+                    "Enter your email and a password."
+                )
+                .into(),
+            ));
             return;
         }
         busy.set(true);
@@ -420,11 +550,23 @@ fn AccountPanel() -> impl IntoView {
             password: new_password.get_untracked(),
         };
         if args.current.is_empty() || args.password.is_empty() {
-            note.set(Some("Escribe tu contraseña actual y la nueva.".into()));
+            note.set(Some(
+                t!(
+                    "Escribe tu contraseña actual y la nueva.",
+                    "Enter your current password and the new one."
+                )
+                .into(),
+            ));
             return;
         }
         if args.password != repeat.get_untracked() {
-            note.set(Some("Las contraseñas nuevas no coinciden.".into()));
+            note.set(Some(
+                t!(
+                    "Las contraseñas nuevas no coinciden.",
+                    "The new passwords do not match."
+                )
+                .into(),
+            ));
             return;
         }
         busy.set(true);
@@ -453,7 +595,7 @@ fn AccountPanel() -> impl IntoView {
             email: email.get_untracked(),
         };
         if args.email.trim().is_empty() {
-            note.set(Some("Escribe tu correo.".into()));
+            note.set(Some(t!("Escribe tu correo.", "Enter your email.").into()));
             return;
         }
         busy.set(true);
@@ -477,11 +619,23 @@ fn AccountPanel() -> impl IntoView {
             password: new_password.get_untracked(),
         };
         if args.code.trim().is_empty() || args.password.is_empty() {
-            note.set(Some("Escribe el código y la contraseña nueva.".into()));
+            note.set(Some(
+                t!(
+                    "Escribe el código y la contraseña nueva.",
+                    "Enter the code and the new password."
+                )
+                .into(),
+            ));
             return;
         }
         if args.password != repeat.get_untracked() {
-            note.set(Some("Las contraseñas nuevas no coinciden.".into()));
+            note.set(Some(
+                t!(
+                    "Las contraseñas nuevas no coinciden.",
+                    "The new passwords do not match."
+                )
+                .into(),
+            ));
             return;
         }
         busy.set(true);
@@ -522,26 +676,25 @@ fn AccountPanel() -> impl IntoView {
     let pending = move || {
         ctx.account.with(|a| match a.pending {
             0 => String::new(),
-            1 => "1 cambio por subir.".into(),
-            n => format!("{n} cambios por subir."),
+            1 => t!("1 cambio por subir.", "1 change to upload.").into(),
+            n => tf!("{n} cambios por subir.", "{n} changes to upload."),
         })
     };
 
     view! {
-        <section class="panel account">
+        <div class="account">
             <Show
                 when=signed_in
                 fallback=move || {
                     view! {
                         <p class="hint">
-                            "Opcional: con una cuenta tus notas se sincronizan entre el PC y el teléfono. "
-                            "Sin cuenta todo funciona igual, solo en este dispositivo."
+                            {t!("Opcional: con una cuenta tus notas se sincronizan entre el PC y el teléfono. Sin cuenta todo funciona igual, solo en este dispositivo.", "Optional: with an account your grades sync between your computer and phone. Without one everything works the same, only on this device.")}
                         </p>
                         <div class="login">
                             <input
                                 class="text"
                                 type="email"
-                                placeholder="Correo"
+                                placeholder=t!("Correo", "Email")
                                 autocomplete="email"
                                 prop:value=move || email.get()
                                 on:input=move |ev| email.set(event_target_value(&ev))
@@ -549,7 +702,7 @@ fn AccountPanel() -> impl IntoView {
                             <input
                                 class="text"
                                 type="password"
-                                placeholder="Contraseña"
+                                placeholder=t!("Contraseña", "Password")
                                 autocomplete="current-password"
                                 prop:value=move || password.get()
                                 on:input=move |ev| password.set(event_target_value(&ev))
@@ -561,10 +714,10 @@ fn AccountPanel() -> impl IntoView {
                             />
                             <div class="buttons">
                                 <button class="primary" disabled=move || busy.get() on:click=move |_| login(false)>
-                                    "Entrar"
+                                    {t!("Entrar", "Sign in")}
                                 </button>
                                 <button class="chip" disabled=move || busy.get() on:click=move |_| login(true)>
-                                    "Crear cuenta"
+                                    {t!("Crear cuenta", "Create account")}
                                 </button>
                                 <button
                                     class="chip"
@@ -576,32 +729,32 @@ fn AccountPanel() -> impl IntoView {
                                         forgot.update(|f| *f = !*f);
                                     }
                                 >
-                                    "Olvidé mi contraseña"
+                                    {t!("Olvidé mi contraseña", "Forgot my password")}
                                 </button>
                             </div>
                             <Show when=move || forgot.get()>
                                 <p class="hint">
-                                    "Escribe tu correo arriba y te enviaremos un código para crear una contraseña nueva."
+                                    {t!("Escribe tu correo arriba y te enviaremos un código para crear una contraseña nueva.", "Enter your email above and we will send you a code to create a new password.")}
                                 </p>
                                 <div class="buttons">
                                     <button class="chip" disabled=move || busy.get() on:click=move |_| send_code()>
-                                        {move || if code_sent.get() { "Reenviar código" } else { "Enviar código" }}
+                                        {move || if code_sent.get() { t!("Reenviar código", "Resend code") } else { t!("Enviar código", "Send code") }}
                                     </button>
                                 </div>
                                 <Show when=move || code_sent.get()>
                                     <input
                                         class="text"
                                         inputmode="numeric"
-                                        placeholder="Código del correo"
+                                        placeholder=t!("Código del correo", "Code from the email")
                                         autocomplete="one-time-code"
                                         prop:value=move || code.get()
                                         on:input=move |ev| code.set(event_target_value(&ev))
                                     />
-                                    <PasswordInput value=new_password placeholder="Contraseña nueva" autocomplete="new-password" on_enter=Callback::new(move |_| reset_password()) />
-                                    <PasswordInput value=repeat placeholder="Repite la contraseña nueva" autocomplete="new-password" on_enter=Callback::new(move |_| reset_password()) />
+                                    <PasswordInput value=new_password placeholder=t!("Contraseña nueva", "New password") autocomplete="new-password" on_enter=Callback::new(move |_| reset_password()) />
+                                    <PasswordInput value=repeat placeholder=t!("Repite la contraseña nueva", "Repeat the new password") autocomplete="new-password" on_enter=Callback::new(move |_| reset_password()) />
                                     <div class="buttons">
                                         <button class="primary" disabled=move || busy.get() on:click=move |_| reset_password()>
-                                            "Guardar contraseña"
+                                            {t!("Guardar contraseña", "Save password")}
                                         </button>
                                     </div>
                                 </Show>
@@ -616,71 +769,66 @@ fn AccountPanel() -> impl IntoView {
                     <span class="hint">{move || ctx.account.with(|a| a.message.clone())} " " {pending}</span>
                 </div>
                 <div class="buttons">
-                    <button class="chip" on:click=sync_now>"Sincronizar ahora"</button>
+                    <button class="chip" on:click=sync_now>{t!("Sincronizar ahora", "Sync now")}</button>
                     <button class="chip" on:click=move |_| {
                         clear_passwords();
                         note.set(None);
                         changing.update(|c| *c = !*c);
-                    }>"Cambiar contraseña"</button>
-                    <button class="chip" on:click=sign_out>"Cerrar sesión"</button>
+                    }>{t!("Cambiar contraseña", "Change password")}</button>
+                    <button class="chip" on:click=sign_out>{t!("Cerrar sesión", "Sign out")}</button>
                 </div>
                 <Show when=move || changing.get()>
                     <div class="login">
-                        <PasswordInput value=current placeholder="Contraseña actual" autocomplete="current-password" on_enter=Callback::new(move |_| change_password()) />
-                        <PasswordInput value=new_password placeholder="Contraseña nueva" autocomplete="new-password" on_enter=Callback::new(move |_| change_password()) />
-                        <PasswordInput value=repeat placeholder="Repite la contraseña nueva" autocomplete="new-password" on_enter=Callback::new(move |_| change_password()) />
+                        <PasswordInput value=current placeholder=t!("Contraseña actual", "Current password") autocomplete="current-password" on_enter=Callback::new(move |_| change_password()) />
+                        <PasswordInput value=new_password placeholder=t!("Contraseña nueva", "New password") autocomplete="new-password" on_enter=Callback::new(move |_| change_password()) />
+                        <PasswordInput value=repeat placeholder=t!("Repite la contraseña nueva", "Repeat the new password") autocomplete="new-password" on_enter=Callback::new(move |_| change_password()) />
                         <div class="buttons">
                             <button class="primary" disabled=move || busy.get() on:click=move |_| change_password()>
-                                "Guardar contraseña"
+                                {t!("Guardar contraseña", "Save password")}
                             </button>
                         </div>
                     </div>
                 </Show>
-                <p class="hint">"Al cerrar sesión tus notas se quedan en este dispositivo."</p>
+                <p class="hint">{t!("Al cerrar sesión tus notas se quedan en este dispositivo.", "When you sign out, your grades stay on this device.")}</p>
             </Show>
             <div class="field backup">
-                <span class="label">"Respaldo en archivo"</span>
+                <span class="label">{t!("Respaldo en archivo", "File backup")}</span>
                 <span class="hint">
-                    "Guarda todo en un archivo para tenerlo a salvo o pasarlo a otro dispositivo. "
-                    "Importar agrega lo del archivo sin borrar lo que ya tienes."
+                    {t!("Guarda todo en un archivo para tenerlo a salvo o pasarlo a otro dispositivo. Importar agrega lo del archivo sin borrar lo que ya tienes.", "Save everything to a file to keep it safe or move it to another device. Importing adds what is in the file without deleting what you already have.")}
                 </span>
                 <div class="buttons">
                     <button class="chip" disabled=move || busy.get() on:click=move |_| backup("export_backup")>
-                        "Exportar respaldo"
+                        {t!("Exportar respaldo", "Export backup")}
                     </button>
                     <button class="chip" disabled=move || busy.get() on:click=move |_| backup("import_backup")>
-                        "Importar respaldo"
+                        {t!("Importar respaldo", "Import backup")}
                     </button>
                 </div>
             </div>
             {move || note.get().map(|n| view! { <p class="note">{n}</p> })}
-        </section>
+        </div>
     }
 }
 
 #[component]
 fn ThemeButton() -> impl IntoView {
-    let saved = storage()
-        .and_then(|s| s.get_item("theme").ok().flatten())
-        .unwrap_or_default();
-    let index = RwSignal::new(THEMES.iter().position(|(t, _)| *t == saved).unwrap_or(0));
-    apply_theme(THEMES[index.get_untracked()].0);
+    let saved = load("theme").unwrap_or_default();
+    let index = RwSignal::new(THEMES.iter().position(|t| *t == saved).unwrap_or(0));
+    apply_theme(THEMES[index.get_untracked()]);
     let next = move |_| {
         let i = (index.get_untracked() + 1) % THEMES.len();
         index.set(i);
-        let theme = THEMES[i].0;
+        let theme = THEMES[i];
         apply_theme(theme);
-        if let Some(s) = storage() {
-            let _ = s.set_item("theme", theme);
-        }
+        save("theme", theme);
     };
-    let icon = move || match THEMES[index.get()].0 {
+    let icon = move || match THEMES[index.get()] {
         "light" => "☀",
         "dark" => "☾",
         _ => "◐",
     };
     view! {
-        <button class="icon theme" title=move || THEMES[index.get()].1 on:click=next>
+        <button class="icon theme" title=move || theme_label(THEMES[index.get()]) on:click=next>
             {icon}
         </button>
     }
@@ -701,7 +849,7 @@ fn BackButton() -> impl IntoView {
     };
     view! {
         <Show when=move || ctx.screen.with(|s| !s.path.is_empty())>
-            <button class="back" title="Volver" aria-label="Volver" on:click=go_back>
+            <button class="back" title=t!("Volver", "Back") aria-label=t!("Volver", "Back") on:click=go_back>
                 "←"
             </button>
         </Show>
@@ -718,7 +866,7 @@ fn Crumbs() -> impl IntoView {
                 class:here=move || ctx.screen.with(|s| s.path.is_empty())
                 on:click=move |_| ctx.go(None)
             >
-                "Inicio"
+                {t!("Inicio", "Home")}
             </button>
             {move || {
                 let path = ctx.screen.with(|s| s.path.clone());
@@ -749,11 +897,11 @@ fn Summary() -> impl IntoView {
     move || {
         ctx.screen.with(|s| s.current.clone()).map(|item| {
             let state = if item.complete {
-                "Nota final"
+                t!("Nota final", "Final grade")
             } else if item.value.is_some() {
-                "Nota parcial, con lo ingresado"
+                t!("Nota parcial, con lo ingresado", "Partial grade, with what is entered")
             } else {
-                "Sin notas todavía"
+                t!("Sin notas todavía", "No grades yet")
             };
             let class = match item.passed {
                 Some(true) => "big pass",
@@ -786,21 +934,21 @@ fn Summary() -> impl IntoView {
                         <button
                             class="chip"
                             class:on=weighted
-                            title="Usar pesos en vez de promedio simple"
+                            title=t!("Usar pesos en vez de promedio simple", "Use weights instead of a simple average")
                             on:click=toggle_weighting
                         >
-                            {move || if weighted() { "Ponderado ✓" } else { "Ponderar" }}
+                            {move || if weighted() { t!("Ponderado ✓", "Weighted ✓") } else { t!("Ponderar", "Use weights") }}
                         </button>
                         <Show when=credits>
-                            <span class="chip on static">"Por créditos"</span>
+                            <span class="chip on static">{t!("Por créditos", "By credits")}</span>
                         </Show>
                     </Show>
                     <button
                         class="chip"
                         class:on=move || ctx.settings.get()
-                        on:click=move |_| ctx.settings.update(|o| *o = !*o)
+                        on:click=move |_| toggle_panel(ctx.settings, "settings", dock_fits())
                     >
-                        "⚙ Ajustes"
+                        {t!("⚙ Ajustes", "⚙ Settings")}
                     </button>
                 </div>
                 <GoalCard />
@@ -844,23 +992,47 @@ fn Children() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let empty_text = move || {
         if ctx.screen.with(|s| s.path.is_empty()) {
-            "Agrega lo que quieras organizar: una carrera, un año o un ramo."
+            t!(
+                "Agrega lo que quieras organizar: una carrera, un año o un ramo.",
+                "Add whatever you want to organize: a degree, a year or a course."
+            )
         } else {
-            "Todavía no hay nada aquí. Agrega evaluaciones o secciones abajo."
+            t!(
+                "Todavía no hay nada aquí. Agrega evaluaciones o secciones abajo.",
+                "Nothing here yet. Add assessments or sections below."
+            )
         }
     };
     // Las filas se identifican solo por id: al cambiar una nota la fila se actualiza en el lugar
     // (no se vuelve a crear), así no se pierde el foco al pasar de una nota a la siguiente.
     let ids = move || {
-        ctx.screen
-            .with(|s| s.children.iter().map(|i| i.id.clone()).collect::<Vec<_>>())
+        let mut items = ctx.screen.with(|s| s.children.clone());
+        sort_items(&mut items, ctx.sort.get());
+        items.into_iter().map(|i| i.id).collect::<Vec<_>>()
     };
+    let mode = Memo::new(move |_| {
+        ctx.screen
+            .with(|s| s.details.as_ref().map_or(Mode::Simple, |d| d.mode))
+    });
+    // Con "respecto a" la columna del peso es más ancha.
+    let bases = move || mode.get() == Mode::Weighted && ctx.screen.with(|s| s.path.len() >= 2);
     view! {
         <Show
             when=move || ctx.screen.with(|s| !s.children.is_empty())
             fallback=move || view! { <p class="empty">{empty_text}</p> }
         >
-            <ul class="list">
+            <div class="list-head" class:cards=move || ctx.cards() class:bases=bases aria-hidden="true">
+                <span class="main">{t!("Nombre", "Name")}</span>
+                {move || match mode.get() {
+                    Mode::Simple => None,
+                    Mode::Weighted => Some(t!("Peso", "Weight")),
+                    Mode::Credits => Some(t!("Créditos", "Credits")),
+                }
+                    .map(|label| view! { <span class="weight">{label}</span> })}
+                <span class="grade">{t!("Nota", "Grade")}</span>
+                <span class="actions"></span>
+            </div>
+            <ul class="list" class:cards=move || ctx.cards() class:bases=bases>
                 <For each=ids key=|id| id.clone() children=|id| view! { <Row id /> } />
             </ul>
         </Show>
@@ -873,7 +1045,7 @@ fn input_text(grade: f64, scale: Scale) -> String {
     if parse_grade(&formatted) == Ok(Some(grade)) {
         formatted
     } else {
-        grade.to_string().replace('.', ",")
+        localize(&grade.to_string())
     }
 }
 
@@ -1023,7 +1195,8 @@ fn Row(id: String) -> impl IntoView {
                         // `mousedown` + preventDefault: mover sin perder el foco del nombre.
                         <button
                             class="icon"
-                            title="Subir"
+                            disabled=move || ctx.sort.get() != SortBy::Manual
+                            title=t!("Subir", "Move up")
                             on:mousedown=move |ev| {
                                 ev.prevent_default();
                                 up(-1)
@@ -1033,7 +1206,8 @@ fn Row(id: String) -> impl IntoView {
                         </button>
                         <button
                             class="icon"
-                            title="Bajar"
+                            disabled=move || ctx.sort.get() != SortBy::Manual
+                            title=t!("Bajar", "Move down")
                             on:mousedown=move |ev| {
                                 ev.prevent_default();
                                 shift(1)
@@ -1067,7 +1241,7 @@ fn Row(id: String) -> impl IntoView {
                 };
                 view! {
                     <div class="main">
-                        <button class="name" title="Abrir" on:click=move |_| ctx.go(Some(id.clone()))>
+                        <button class="name" title=t!("Abrir", "Open") on:click=move |_| ctx.go(Some(id.clone()))>
                             {name}
                             {move || {
                                 let n = children();
@@ -1100,7 +1274,10 @@ fn Row(id: String) -> impl IntoView {
     let weight_view = {
         let id = id.clone();
         move || match parent_mode.get() {
-            _ if is_factor.get() => ().into_any(),
+            // Un factor no lleva peso; el espacio mantiene las columnas alineadas.
+            Mode::Weighted | Mode::Credits if is_factor.get() => {
+                view! { <div class="weight empty-cell"></div> }.into_any()
+            }
             Mode::Weighted => {
                 let id_w = id.clone();
                 let id_b = id.clone();
@@ -1124,7 +1301,7 @@ fn Row(id: String) -> impl IntoView {
                 let show_bases = move || ctx.screen.with(|s| s.path.len() >= 2);
                 view! {
                     <div class="weight">
-                        <NumberField value on_set placeholder="%" class="pct" title="Peso en %" />
+                        <NumberField value on_set placeholder="%" class="pct" title=t!("Peso en %", "Weight in %") />
                         <span class="unit">"%"</span>
                         <Show when=show_bases>
                             {
@@ -1132,7 +1309,7 @@ fn Row(id: String) -> impl IntoView {
                                 view! {
                                     <select
                                         class="base"
-                                        title="Respecto a qué nivel se expresa el peso"
+                                        title=t!("Respecto a qué nivel se expresa el peso", "Which level the weight is relative to")
                                         on:change=move |ev| {
                                             let value = event_target_value(&ev);
                                             let base = (!value.is_empty()).then_some(value);
@@ -1149,7 +1326,7 @@ fn Row(id: String) -> impl IntoView {
                                                     let selected = value == current;
                                                     view! {
                                                         <option value=value.clone() selected=selected>
-                                                            {format!("de {bname}")}
+                                                            {tf!("de {bname}", "of {bname}")}
                                                         </option>
                                                     }
                                                 })
@@ -1170,7 +1347,7 @@ fn Row(id: String) -> impl IntoView {
                 let on_set = Callback::new(move |c| ctx.update(id.clone(), Change::Credits(c)));
                 view! {
                     <div class="weight">
-                        <NumberField value on_set placeholder="cr." class="pct" title="Créditos" />
+                        <NumberField value on_set placeholder="cr." class="pct" title=t!("Créditos", "Credits") />
                         <span class="unit">"cr."</span>
                     </div>
                 }
@@ -1215,17 +1392,21 @@ fn Row(id: String) -> impl IntoView {
                 };
                 let title = move || {
                     let s = scale.get();
-                    format!(
+                    tf!(
                         "Nota de {} a {}",
+                        "Grade from {} to {}",
                         format_grade(s.min, s.decimals),
                         format_grade(s.max, s.decimals)
                     )
                 };
+                let failed =
+                    move || item.with(|i| i.as_ref().is_some_and(|i| i.passed == Some(false)));
                 let id = id.clone();
                 view! {
                     <input
                         class="grade-input"
                         class:invalid=invalid
+                        class:fail=failed
                         inputmode="decimal"
                         placeholder="—"
                         title=title
@@ -1255,7 +1436,25 @@ fn Row(id: String) -> impl IntoView {
                     item.with(|i| i.as_ref().map(|i| i.display.clone()).unwrap_or_default())
                 };
                 let partial = move || item.with(|i| i.as_ref().is_some_and(|i| !i.complete));
-                view! { <span class="grade" class:partial=partial>{display}</span> }.into_any()
+                let passed = move || item.with(|i| i.as_ref().and_then(|i| i.passed));
+                view! {
+                    <span
+                        class="grade"
+                        class:partial=partial
+                        class:pass=move || passed() == Some(true)
+                        class:fail=move || passed() == Some(false)
+                        title=move || {
+                            if partial() {
+                                t!("Nota parcial, con lo ingresado", "Partial grade, with what is entered")
+                            } else {
+                                t!("Nota final", "Final grade")
+                            }
+                        }
+                    >
+                        {display}
+                    </span>
+                }
+                .into_any()
             }
         }
     };
@@ -1265,6 +1464,7 @@ fn Row(id: String) -> impl IntoView {
         editing.set(true);
     };
     let id_move = id.clone();
+    let row_id = id.clone();
     let delete = move |_| {
         let (id, name) = (id.clone(), name());
         let args = IdArgs { id: id.clone() };
@@ -1282,28 +1482,100 @@ fn Row(id: String) -> impl IntoView {
         });
     };
     let move_to = move |_| ctx.moving.set(Some((id_move.clone(), name())));
-    let dimmed = move || {
-        item.with(|i| {
-            i.as_ref()
-                .and_then(|i| i.effect.as_deref())
-                .is_some_and(|e| !e.starts_with("Reemplaza a") && !e.starts_with("Multiplica"))
-        })
+    let dimmed = move || item.with(|i| i.as_ref().is_some_and(|i| i.excluded));
+
+    // Ordenar arrastrando (con «Mi orden»). Es solo para el mouse; en el teléfono están ↑ y ↓.
+    let row_ref = NodeRef::<leptos::html::Li>::new();
+    let row_id = StoredValue::new(row_id);
+    let position = move |id: &str| {
+        ctx.screen
+            .with_untracked(|s| s.children.iter().position(|c| c.id == id))
+    };
+    let move_by = move |id: String, delta: i32| {
+        ctx.run("shift", ShiftArgs { id, delta }, |_| {});
+    };
+    // Hacia dónde caería lo que se arrastra sobre esta fila (-1 arriba, 1 abajo).
+    let over = RwSignal::new(0);
+    let distance = move || {
+        let from = ctx.dragging.get_untracked().and_then(|d| position(&d))?;
+        let to = row_id.with_value(|id| position(id))?;
+        Some(to as i32 - from as i32)
+    };
+    let drag_start = move |ev: leptos::ev::DragEvent| {
+        ctx.dragging.set(Some(row_id.get_value()));
+        if let Some(data) = ev.data_transfer() {
+            data.set_effect_allowed("move");
+            // Firefox solo arrastra si hay datos.
+            let _ = data.set_data("text/plain", "");
+            if let Some(row) = row_ref.get_untracked() {
+                data.set_drag_image(&row, 12, 12);
+            }
+        }
+    };
+    let drag_over = move |ev: leptos::ev::DragEvent| {
+        if let Some(delta) = distance() {
+            ev.prevent_default();
+            over.set(delta.signum());
+        }
+    };
+    let drop_here = move |ev: leptos::ev::DragEvent| {
+        over.set(0);
+        if let Some(delta) = distance() {
+            ev.prevent_default();
+            if let (Some(id), true) = (ctx.dragging.get_untracked(), delta != 0) {
+                move_by(id, delta);
+            }
+        }
+        ctx.dragging.set(None);
+    };
+    let handle_key = move |ev: KeyboardEvent| {
+        let delta = match ev.key().as_str() {
+            "ArrowUp" => -1,
+            "ArrowDown" => 1,
+            _ => return,
+        };
+        ev.prevent_default();
+        move_by(row_id.get_value(), delta);
     };
 
     // Los botones de acción quedan fuera del orden de Tab: Tab va de nota en nota.
     view! {
-        <li class="row" class:dimmed=dimmed>
+        <li
+            class="row"
+            node_ref=row_ref
+            class:dimmed=dimmed
+            class:dragged=move || ctx.dragging.with(|d| d.as_deref() == Some(row_id.get_value().as_str()))
+            class:drop-above=move || { over.get() < 0 }
+            class:drop-below=move || { over.get() > 0 }
+            on:dragover=drag_over
+            on:dragleave=move |_| over.set(0)
+            on:drop=drop_here
+        >
+            <Show when=move || ctx.sort.get() == SortBy::Manual>
+                <button
+                    class="handle"
+                    tabindex="-1"
+                    draggable="true"
+                    title=t!("Arrastra para ordenar", "Drag to reorder")
+                    aria-label=t!("Arrastra para ordenar", "Drag to reorder")
+                    on:dragstart=drag_start
+                    on:dragend=move |_| ctx.dragging.set(None)
+                    on:keydown=handle_key
+                >
+                    "⠿"
+                </button>
+            </Show>
             {name_view}
             {weight_view}
             {grade_view}
             <div class="actions">
-                <button class="icon" tabindex="-1" title="Renombrar u ordenar" on:click=rename>
+                <button class="icon" tabindex="-1" title=t!("Renombrar u ordenar", "Rename or reorder") on:click=rename>
                     "✎"
                 </button>
-                <button class="icon" tabindex="-1" title="Mover a otro lugar" on:click=move_to>
+                <button class="icon" tabindex="-1" title=t!("Mover a otro lugar", "Move somewhere else") on:click=move_to>
                     "⇄"
                 </button>
-                <button class="icon" tabindex="-1" title="Borrar" on:click=delete>
+                <button class="icon" tabindex="-1" title=t!("Borrar", "Delete") on:click=delete>
                     "🗑"
                 </button>
             </div>
@@ -1331,11 +1603,7 @@ fn MoveDialog() -> impl IntoView {
         }
     });
     let close = move || ctx.moving.set(None);
-    let _escape = window_event_listener(leptos::ev::keydown, move |ev| {
-        if ev.key() == "Escape" {
-            close();
-        }
-    });
+    close_on_escape(close);
     let choose = move |parent: Option<String>| {
         close();
         let args = MoveArgs {
@@ -1350,15 +1618,15 @@ fn MoveDialog() -> impl IntoView {
             <section
                 class="dialog"
                 role="dialog"
-                aria-label="Mover a otro lugar"
+                aria-label=t!("Mover a otro lugar", "Move somewhere else")
                 on:click=|ev| ev.stop_propagation()
             >
-                <h2>{format!("Mover «{name}» a…")}</h2>
-                <p class="hint">"Se mueve con todo lo que tiene adentro y queda al final."</p>
+                <h2>{tf!("Mover «{name}» a…", "Move “{name}” to…")}</h2>
+                <p class="hint">{t!("Se mueve con todo lo que tiene adentro y queda al final.", "It moves with everything inside it and goes last.")}</p>
                 <ul class="destinations">
                     {move || {
                         let Some(list) = destinations.get() else {
-                            return view! { <li class="hint">"Cargando…"</li> }.into_any();
+                            return view! { <li class="hint">{t!("Cargando…", "Loading…")}</li> }.into_any();
                         };
                         list.into_iter()
                             .map(|d| {
@@ -1373,13 +1641,13 @@ fn MoveDialog() -> impl IntoView {
                                             on:click=move |_| choose(parent.clone())
                                         >
                                             {if d.id.is_none() { format!("⌂ {}", d.name) } else { d.name }}
-                                            {d.current.then(|| view! { <span class="tag">"(está aquí)"</span> })}
+                                            {d.current.then(|| view! { <span class="tag">{t!("(está aquí)", "(it is here)")}</span> })}
                                             {d
                                                 .has_grade
                                                 .then(|| {
                                                     view! {
-                                                        <span class="tag" title="Su nota dejará de contar: pasará a calcularse con lo de adentro">
-                                                            "(tiene nota)"
+                                                        <span class="tag" title=t!("Su nota dejará de contar: pasará a calcularse con lo de adentro", "Its grade will stop counting: it will be calculated from what is inside")>
+                                                            {t!("(tiene nota)", "(has a grade)")}
                                                         </span>
                                                     }
                                                 })}
@@ -1392,7 +1660,7 @@ fn MoveDialog() -> impl IntoView {
                     }}
                 </ul>
                 <div class="buttons">
-                    <button class="chip" on:click=move |_| close()>"Cancelar"</button>
+                    <button class="chip" on:click=move |_| close()>{t!("Cancelar", "Cancel")}</button>
                 </div>
             </section>
         </div>
@@ -1419,8 +1687,9 @@ fn SettingsPanel() -> impl IntoView {
         details
             .with(|d| d.as_ref().and_then(|d| d.child_credits))
             .map(|c| {
-                format!(
+                tf!(
                     "Sin créditos propios: suma {} de lo de adentro.",
+                    "No credits of its own: adds up {} from inside.",
                     format_number(c)
                 )
             })
@@ -1445,24 +1714,24 @@ fn SettingsPanel() -> impl IntoView {
     let round = move || details.with(|d| d.as_ref().and_then(|d| d.round_result));
 
     view! {
-        <section class="panel">
+        <section class="panel settings">
             <div class="field">
-                <span class="label">"Nota objetivo"</span>
-                <NumberField value=target on_set=set_target placeholder="Sin objetivo" />
-                <span class="hint">"Calcula cuánto necesitas en lo que falta."</span>
+                <span class="label">{t!("Nota objetivo", "Target grade")}</span>
+                <NumberField value=target on_set=set_target placeholder=t!("Sin objetivo", "No target") />
+                <span class="hint">{t!("Calcula cuánto necesitas en lo que falta.", "Calculates what you need in what is left.")}</span>
             </div>
 
             <Show when=move || has_children.get()>
                 <div class="field">
-                    <span class="label">"Promedio"</span>
+                    <span class="label">{t!("Promedio", "Average")}</span>
                     <div class="options">
-                        {mode_option(Mode::Simple, "Simple", "Todas valen lo mismo")}
-                        {mode_option(Mode::Weighted, "Ponderado", "Cada una con su %")}
-                        {mode_option(Mode::Credits, "Por créditos", "Según los créditos de cada una")}
+                        {mode_option(Mode::Simple, t!("Simple", "Simple"), t!("Todas valen lo mismo", "All count the same"))}
+                        {mode_option(Mode::Weighted, t!("Ponderado", "Weighted"), t!("Cada una con su %", "Each with its own %"))}
+                        {mode_option(Mode::Credits, t!("Por créditos", "By credits"), t!("Según los créditos de cada una", "According to each one's credits"))}
                     </div>
                 </div>
                 <div class="field">
-                    <span class="label">"Redondear esta nota"</span>
+                    <span class="label">{t!("Redondear esta nota", "Round this grade")}</span>
                     <select on:change=move |ev| {
                         let value = match event_target_value(&ev).as_str() {
                             "yes" => Some(true),
@@ -1472,27 +1741,27 @@ fn SettingsPanel() -> impl IntoView {
                         ctx.update_current(Change::RoundResult(value));
                     }>
                         <option value="" selected=move || round().is_none()>
-                            "Automático"
+                            {t!("Automático", "Automatic")}
                         </option>
                         <option value="yes" selected=move || round() == Some(true)>
-                            "Sí"
+                            {t!("Sí", "Yes")}
                         </option>
                         <option value="no" selected=move || round() == Some(false)>
                             "No"
                         </option>
                     </select>
                     <span class="hint">
-                        "Automático: se redondea si tiene objetivo o si la escala dice «cada nivel»."
+                        {t!("Automático: se redondea si tiene objetivo o si la escala dice «cada nivel».", "Automatic: rounded if it has a target or if the scale says “every level”.")}
                     </span>
                 </div>
             </Show>
 
             <Show when=has_parent>
                 <div class="field">
-                    <span class="label">"Créditos"</span>
+                    <span class="label">{t!("Créditos", "Credits")}</span>
                     <NumberField value=credits on_set=set_credits placeholder="—" />
                     <span class="hint">
-                        {move || child_credits().unwrap_or_else(|| "Para promediar por créditos en el nivel de arriba.".to_owned())}
+                        {move || child_credits().unwrap_or_else(|| t!("Para promediar por créditos en el nivel de arriba.", "To average by credits in the level above.").to_owned())}
                     </span>
                 </div>
             </Show>
@@ -1500,7 +1769,7 @@ fn SettingsPanel() -> impl IntoView {
             <ScaleEditor details />
 
             <details class="rules">
-                <summary>"Reglas opcionales"</summary>
+                <summary>{t!("Reglas opcionales", "Optional rules")}</summary>
                 <RulesEditor details has_children />
             </details>
         </section>
@@ -1519,23 +1788,31 @@ fn ScaleEditor(details: Memo<Option<Details>>) -> impl IntoView {
     };
     let origin = move || {
         details.with(|d| match d.as_ref() {
-            Some(d) if d.config.own => "Escala propia de este nivel.".to_owned(),
+            Some(d) if d.config.own => t!(
+                "Escala propia de este nivel.",
+                "This level has its own scale."
+            )
+            .to_owned(),
             Some(d) => match &d.config.inherited_from {
-                Some(name) => format!("Heredada de {name}."),
-                None => "Escala por defecto.".to_owned(),
+                Some(name) => tf!("Heredada de {name}.", "Inherited from {name}."),
+                None => t!("Escala por defecto.", "Default scale.").to_owned(),
             },
             None => String::new(),
         })
     };
     let summary = move || {
         let s = settings();
-        format!(
-            "{} a {}, aprueba con {}, {} decimal{}",
+        let decimals = match s.decimals {
+            1 => t!("1 decimal", "1 decimal").to_owned(),
+            n => tf!("{n} decimales", "{n} decimals"),
+        };
+        tf!(
+            "{} a {}, aprueba con {}, {}",
+            "{} to {}, passes with {}, {}",
             format_grade(s.min, s.decimals),
             format_grade(s.max, s.decimals),
             format_grade(s.pass, s.decimals),
-            s.decimals,
-            if s.decimals == 1 { "" } else { "es" }
+            decimals
         )
     };
     let set = move |s: ScaleSettings| ctx.update_current(Change::Config(Some(s)));
@@ -1571,7 +1848,7 @@ fn ScaleEditor(details: Memo<Option<Details>>) -> impl IntoView {
 
     view! {
         <div class="field">
-            <span class="label">"Escala"</span>
+            <span class="label">{t!("Escala", "Scale")}</span>
             <span class="hint">{origin} " " {summary}</span>
             <label class="option">
                 <input
@@ -1582,25 +1859,25 @@ fn ScaleEditor(details: Memo<Option<Details>>) -> impl IntoView {
                         ctx.update_current(Change::Config(change));
                     }
                 />
-                "Usar una escala propia aquí (y en lo de adentro)"
+                {t!("Usar una escala propia aquí (y en lo de adentro)", "Use a separate scale here (and inside)")}
             </label>
         </div>
         <Show when=own>
             <div class="scale">
                 <div class="presets">
                     <button class="chip" on:click=move |_| set(ScaleSettings::SCALE_1_7)>
-                        "1,0 – 7,0"
+                        {t!("1,0 – 7,0", "1.0 – 7.0")}
                     </button>
                     <button class="chip" on:click=move |_| set(ScaleSettings::SCALE_0_100)>
                         "0 – 100"
                     </button>
                 </div>
                 <div class="grid">
-                    <label>"Mínima" {number(|s| s.min, |s, v| s.min = v)}</label>
-                    <label>"Máxima" {number(|s| s.max, |s, v| s.max = v)}</label>
-                    <label>"Aprobación" {number(|s| s.pass, |s, v| s.pass = v)}</label>
+                    <label>{t!("Mínima", "Lowest")} {number(|s| s.min, |s, v| s.min = v)}</label>
+                    <label>{t!("Máxima", "Highest")} {number(|s| s.max, |s, v| s.max = v)}</label>
+                    <label>{t!("Aprobación", "Passing")} {number(|s| s.pass, |s, v| s.pass = v)}</label>
                     <label>
-                        "Decimales"
+                        {t!("Decimales", "Decimals")}
                         <select on:change=move |ev| {
                             if let Ok(d) = event_target_value(&ev).parse::<u8>() {
                                 let mut s = settings();
@@ -1620,10 +1897,10 @@ fn ScaleEditor(details: Memo<Option<Details>>) -> impl IntoView {
                         </select>
                     </label>
                 </div>
-                {flag("Truncar en vez de aproximar", |s| s.truncate, |s, v| s.truncate = v)}
-                {flag("Redondear el promedio de cada nivel", |s| s.round_every_level, |s, v| s.round_every_level = v)}
+                {flag(t!("Truncar en vez de aproximar", "Truncate instead of rounding"), |s| s.truncate, |s, v| s.truncate = v)}
+                {flag(t!("Redondear el promedio de cada nivel", "Round the average of every level"), |s| s.round_every_level, |s, v| s.round_every_level = v)}
                 {flag(
-                    "Al pasar a otra escala, hacer calzar la nota de aprobación",
+                    t!("Al pasar a otra escala, hacer calzar la nota de aprobación", "When converting to another scale, match the passing grade"),
                     |s| s.by_pass,
                     |s, v| s.by_pass = v,
                 )}
@@ -1747,17 +2024,17 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
     let set_factor_neutral = edit_factor(|f, v| f.neutral = v);
 
     view! {
-        <p class="hint">"Todas vienen apagadas. Actívalas solo si tu ramo las usa."</p>
+        <p class="hint">{t!("Todas vienen apagadas. Actívalas solo si tu ramo las usa.", "All are off by default. Turn them on only if your course uses them.")}</p>
         <Show when=move || has_children.get()>
             <div class="field">
-                <span class="label">"Eliminar las peores notas"</span>
+                <span class="label">{t!("Eliminar las peores notas", "Drop the lowest grades")}</span>
                 <NumberField value=drop on_set=set_drop placeholder="0" />
-                <span class="hint">"Cuántas de las notas más bajas de aquí adentro no cuentan."</span>
+                <span class="hint">{t!("Cuántas de las notas más bajas de aquí adentro no cuentan.", "How many of the lowest grades in here do not count.")}</span>
             </div>
         </Show>
         <Show
             when=has_parent
-            fallback=|| view! { <p class="hint">"Las demás reglas se ponen en una evaluación (ábrela y vuelve aquí)."</p> }
+            fallback=|| view! { <p class="hint">{t!("Las demás reglas se ponen en una evaluación (ábrela y vuelve aquí).", "The other rules are set on an assessment (open it and come back here).")}</p> }
         >
             <div class="rule">
                 <label class="option">
@@ -1766,18 +2043,18 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
                         prop:checked=move || replaces().is_some()
                         on:change=move |ev| toggle_replaces(event_target_checked(&ev))
                     />
-                    "Esta nota reemplaza a otra (examen, recuperativa)"
+                    {t!("Esta nota reemplaza a otra (examen, recuperativa)", "This grade replaces another (final exam, make-up exam)")}
                 </label>
                 <Show when=move || replaces().is_some()>
                     <div class="sub">
                         <label>
-                            "Reemplaza a "
+                            {t!("Reemplaza a ", "Replaces ")}
                             <select on:change=move |ev| {
                                 let value = event_target_value(&ev);
                                 edit_replaces(&|rep| rep.target = (!value.is_empty()).then(|| value.clone()));
                             }>
                                 <option value="" selected=move || replaces().is_some_and(|r| r.target.is_none())>
-                                    "la peor nota"
+                                    {t!("la peor nota", "the lowest grade")}
                                 </option>
                                 {move || {
                                     let current = replaces().and_then(|r| r.target);
@@ -1800,7 +2077,7 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
                                     edit_replaces(&|rep| rep.only_if_better = on);
                                 }
                             />
-                            "Solo si mejora"
+                            {t!("Solo si mejora", "Only if it improves")}
                         </label>
                         <label class="option">
                             <input
@@ -1811,7 +2088,7 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
                                     edit_replaces(&|rep| rep.counts_itself = on);
                                 }
                             />
-                            "Cuenta también como una nota más"
+                            {t!("Cuenta también como una nota más", "Also counts as a grade of its own")}
                         </label>
                     </div>
                 </Show>
@@ -1824,12 +2101,12 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
                         prop:checked=move || exemption().is_some()
                         on:change=move |ev| toggle_exemption(event_target_checked(&ev))
                     />
-                    "Eximible: no se rinde si el promedio de lo demás alcanza"
+                    {t!("Eximible: no se rinde si el promedio de lo demás alcanza", "Exemptible: not taken if the average of the rest is enough")}
                 </label>
                 <Show when=move || exemption().is_some()>
                     <div class="sub">
                         <label>
-                            "Se exime desde "
+                            {t!("Se exime desde ", "Exempt from ")}
                             <NumberField value=threshold on_set=set_threshold />
                         </label>
                         <label class="option">
@@ -1844,7 +2121,7 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
                                     }
                                 }
                             />
-                            "Si igual se rinde y sube el promedio, contarla"
+                            {t!("Si igual se rinde y sube el promedio, contarla", "If taken anyway and it raises the average, count it")}
                         </label>
                     </div>
                 </Show>
@@ -1857,17 +2134,17 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
                         prop:checked=move || minimum().is_some()
                         on:change=move |ev| toggle_minimum(event_target_checked(&ev))
                     />
-                    "Nota mínima para aprobar el nivel de arriba"
+                    {t!("Nota mínima para aprobar el nivel de arriba", "Minimum grade to pass the level above")}
                 </label>
                 <Show when=move || minimum().is_some()>
                     <div class="sub">
                         <label>
-                            "Mínimo "
+                            {t!("Mínimo ", "Minimum ")}
                             <NumberField value=min_grade on_set=set_min_grade />
                         </label>
                         <label>
-                            "Si no se cumple, la nota de arriba queda en a lo más "
-                            <NumberField value=min_cap on_set=set_min_cap placeholder="sin tope" />
+                            {t!("Si no se cumple, la nota de arriba queda en a lo más ", "If not met, the grade above is capped at ")}
+                            <NumberField value=min_cap on_set=set_min_cap placeholder=t!("sin tope", "no cap") />
                         </label>
                     </div>
                 </Show>
@@ -1880,26 +2157,24 @@ fn RulesEditor(details: Memo<Option<Details>>, has_children: Memo<bool>) -> impl
                         prop:checked=move || factor().is_some()
                         on:change=move |ev| toggle_factor(event_target_checked(&ev))
                     />
-                    "Multiplica la nota de arriba (factor, por ejemplo el laboratorio)"
+                    {t!("Multiplica la nota de arriba (factor, por ejemplo el laboratorio)", "Multiplies the grade above (factor, for example the lab)")}
                 </label>
                 <Show when=move || factor().is_some()>
                     <div class="sub">
                         <p class="hint">
-                            "No entra al promedio: su nota da un factor que multiplica la nota de arriba "
-                            "(puede subirla o bajarla). La nota mínima de la escala da el primer factor y la "
-                            "máxima el segundo; entre medio, proporcional."
+                            {t!("No entra al promedio: su nota da un factor que multiplica la nota de arriba (puede subirla o bajarla). La nota mínima de la escala da el primer factor y la máxima el segundo; entre medio, proporcional.", "It is not averaged: its grade gives a factor that multiplies the grade above (it can raise or lower it). The lowest grade on the scale gives the first factor and the highest the second; in between, proportional.")}
                         </p>
                         <label>
-                            "Factor con la nota mínima "
+                            {t!("Factor con la nota mínima ", "Factor with the lowest grade ")}
                             <NumberField value=factor_min on_set=set_factor_min />
                         </label>
                         <label>
-                            "Factor con la nota máxima "
+                            {t!("Factor con la nota máxima ", "Factor with the highest grade ")}
                             <NumberField value=factor_max on_set=set_factor_max />
                         </label>
                         <label>
-                            "Nota que deja el factor en 1 "
-                            <NumberField value=factor_neutral on_set=set_factor_neutral placeholder="opcional" />
+                            {t!("Nota que deja el factor en 1 ", "Grade that makes the factor 1 ")}
+                            <NumberField value=factor_neutral on_set=set_factor_neutral placeholder=t!("opcional", "optional") />
                         </label>
                     </div>
                 </Show>
@@ -1925,9 +2200,9 @@ fn AddForm() -> impl IntoView {
     };
     let placeholder = move || {
         if ctx.screen.with(|s| s.path.is_empty()) {
-            "Nueva carrera, año o ramo…"
+            t!("Nueva carrera, año o ramo…", "New degree, year or course…")
         } else {
-            "Nueva evaluación o sección…"
+            t!("Nueva evaluación o sección…", "New assessment or section…")
         }
     };
     view! {
@@ -1944,7 +2219,7 @@ fn AddForm() -> impl IntoView {
                 }
             />
             <button class="primary" on:click=move |_| add()>
-                "Agregar"
+                {t!("Agregar", "Add")}
             </button>
         </div>
     }
@@ -1958,17 +2233,17 @@ fn ToastView() -> impl IntoView {
             Toast::Error(message) => view! {
                 <div class="toast error" role="alert">
                     <span>{message}</span>
-                    <button on:click=move |_| ctx.toast.set(None)>"Cerrar"</button>
+                    <button on:click=move |_| ctx.toast.set(None)>{t!("Cerrar", "Close")}</button>
                 </div>
             }
             .into_any(),
             Toast::Deleted { id, name } => view! {
                 <div class="toast" role="status">
-                    <span>{format!("Se borró «{name}».")}</span>
+                    <span>{tf!("Se borró «{name}».", "“{name}” was deleted.")}</span>
                     <button on:click=move |_| {
                         ctx.toast.set(None);
                         ctx.run("restore", IdArgs { id: id.clone() }, |_| {});
-                    }>"Deshacer"</button>
+                    }>{t!("Deshacer", "Undo")}</button>
                 </div>
             }
             .into_any(),

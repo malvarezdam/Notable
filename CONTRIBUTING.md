@@ -1,5 +1,7 @@
 # Cómo contribuir
 
+**Español** · [English](CONTRIBUTING.en.md)
+
 ¡Gracias por querer ayudar con Notable! Este es un proyecto personal y abierto: cualquier aporte
 es bienvenido, desde avisar de un error hasta mandar código.
 
@@ -54,11 +56,13 @@ Lo mismo que revisa el CI:
 cargo fmt --all
 cargo clippy --workspace --exclude notable-ui --all-targets -- -D warnings
 cargo clippy -p notable-ui --target wasm32-unknown-unknown -- -D warnings
+cargo clippy -p notable-ui --target wasm32-unknown-unknown --features web -- -D warnings
 cargo test --workspace --exclude notable-ui
 ```
 
-- **Idioma:** la interfaz, los mensajes y la documentación van en **español**; el código y los
-  identificadores, en **inglés**. Los comentarios del código, en español.
+- **Idioma:** todo texto que ve el usuario se escribe en **español e inglés** con `t!` o `tf!`
+  (`crates/notable-i18n`). Si cambias un manual, cambia también su traducción. El código y los
+  identificadores van en **inglés**; los comentarios del código, en español.
 - Un pull request por tema, con una descripción de qué cambia y por qué.
 - Si cambias el formato de los datos guardados, que los datos viejos sigan cargando (campos
   nuevos con valor por defecto) y agrega una migración en `crates/notable-store` si toca SQLite.

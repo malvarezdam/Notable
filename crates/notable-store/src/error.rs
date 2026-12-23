@@ -1,6 +1,7 @@
 use std::fmt;
 
 use notable_core::TreeError;
+use notable_i18n::tf;
 
 /// Error del guardado local.
 #[derive(Debug)]
@@ -31,20 +32,35 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Sqlite(e) => write!(f, "error de la base de datos: {e}"),
-            Self::Storage(e) => write!(f, "no se pudo usar el almacenamiento del navegador: {e}"),
-            Self::Io(e) => write!(f, "error de archivo: {e}"),
-            Self::CorruptRow { id, error } => {
-                write!(f, "el nodo guardado {id} está dañado: {error}")
+            Self::Sqlite(e) => f.write_str(&tf!(
+                "error de la base de datos: {e}",
+                "database error: {e}"
+            )),
+            Self::Storage(e) => f.write_str(&tf!(
+                "no se pudo usar el almacenamiento del navegador: {e}",
+                "could not use the browser storage: {e}"
+            )),
+            Self::Io(e) => f.write_str(&tf!("error de archivo: {e}", "file error: {e}")),
+            Self::CorruptRow { id, error } => f.write_str(&tf!(
+                "el nodo guardado {id} está dañado: {error}",
+                "saved item {id} is damaged: {error}"
+            )),
+            Self::InvalidId(id) => {
+                f.write_str(&tf!("id guardado inválido: {id}", "invalid saved id: {id}"))
             }
-            Self::InvalidId(id) => write!(f, "id guardado inválido: {id}"),
-            Self::Tree(e) => write!(f, "los datos no forman un árbol válido: {e}"),
-            Self::NewerSchema { found, supported } => write!(
-                f,
+            Self::Tree(e) => f.write_str(&tf!(
+                "los datos no forman un árbol válido: {e}",
+                "the data is not a valid tree: {e}"
+            )),
+            Self::NewerSchema { found, supported } => f.write_str(&tf!(
                 "la base de datos es de una versión más nueva de Notable (esquema {found}, esta \
-                 versión entiende hasta {supported}); actualiza la app"
-            ),
-            Self::InvalidBackup(msg) => write!(f, "respaldo inválido: {msg}"),
+                 versión entiende hasta {supported}); actualiza la app",
+                "the database is from a newer version of Notable (schema {found}, this version \
+                 supports up to {supported}); update the app"
+            )),
+            Self::InvalidBackup(msg) => {
+                f.write_str(&tf!("respaldo inválido: {msg}", "invalid backup: {msg}"))
+            }
         }
     }
 }

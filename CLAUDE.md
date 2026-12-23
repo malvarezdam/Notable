@@ -27,8 +27,10 @@ source: <https://github.com/malvarezdam/Notable> (licencia MIT).
 - Toda regla de cálculo es **opcional y configurable por el usuario**; por defecto, promedio
   simple. No preguntar "¿cómo lo hace tu universidad?": ofrecer la opción (apagada por defecto).
 - La lógica de cálculo vive en `notable-core` (sin IO) y **toda regla nueva lleva pruebas**.
-- Idioma: interfaz, mensajes, documentación y comentarios en español; código e identificadores
-  en inglés.
+- Idioma: todo texto visible va en español e inglés con `t!`/`tf!` (`notable-i18n`); nunca decidir
+  algo comparando un texto traducido. Manuales con traducción (`*.en.md`, `docs/CONFIGURATION.md`):
+  cambiar los dos. `PLAN.md`, `CHANGELOG.md` y comentarios solo en español; código e
+  identificadores en inglés. Las pruebas en inglés van en su propio archivo (el idioma es global).
 - Nunca subir secretos: solo la URL y la clave *publishable* de Supabase van en el repo
   (`crates/notable-sync/src/lib.rs`). La clave de firma de Android está fuera del repo, en
   `C:\Users\Victus\.android-keys\` (y como secretos de GitHub Actions).
@@ -45,8 +47,9 @@ source: <https://github.com/malvarezdam/Notable> (licencia MIT).
 | `crates/notable-store` | SQLite (`rusqlite` bundled, `native.rs`), guardado web (`kv.rs`/`web.rs`, localStorage), migraciones, respaldo JSON. Las reglas de guardado deben ser iguales en ambos. |
 | `crates/notable-sync` | Supabase: `supabase.rs` (`ureq`), `web.rs` (`fetch`), `protocol.rs` (común); sincronización bajar→aplicar→subir. |
 | `crates/notable-state` | Estado de la app (árbol + guardado + pantallas), común a nativo y web; se prueba directo. |
-| `crates/notable-api` | Tipos que intercambian app e interfaz (datos ya formateados). |
-| `app/` | Interfaz Leptos 0.8 (CSR, WebAssembly, Trunk). Con la feature `web` (`src/web.rs`, `web/`) corre sin Tauri. |
+| `crates/notable-api` | Tipos que intercambian app e interfaz (datos ya formateados); orden de listas (`sort.rs`). |
+| `crates/notable-i18n` | Idioma actual (global del proceso) y macros `t!`/`tf!`. |
+| `app/` | Interfaz Leptos 0.8 (CSR, WebAssembly, Trunk); `src/layout.rs`: navegación, orden, idioma y preferencias. Con la feature `web` (`src/web.rs`, `web/`) corre sin Tauri. |
 | `app/src-tauri/` | App Tauri 2: comandos (`lib.rs`), hilo de sincronización (`sync.rs`). `gen/android` se versiona (firma en `app/build.gradle.kts`, márgenes en `MainActivity.kt`). |
 | `supabase/schema.sql` | Tabla `items` con RLS (proyecto `augvbftjwvysrozyxvbh`). |
 | `.github/workflows/` | `ci.yml` (fmt, clippy, pruebas), `release.yml` (tag `v*` → release) y `pages.yml` (web). |

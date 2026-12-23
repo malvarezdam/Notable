@@ -1,5 +1,7 @@
 # Configuración que debes hacer tú
 
+**Español** · [English](CONFIGURATION.md)
+
 Estos son los pasos que hace el dueño del proyecto (tú), porque requieren tus cuentas.
 Todo es gratis. **No necesitas hacerlos todos ahora**: cada parte dice en qué fase del
 [PLAN.md](../PLAN.md) hace falta.
@@ -56,10 +58,11 @@ Si dice que no has iniciado sesión: `gh auth login` y sigue las instrucciones (
 3. **Authentication** → **URL Configuration** → **Site URL**: pon `https://malvarezdam.github.io/Notable/`
    (por defecto es `localhost:3000` y el link de confirmación termina en un error).
 4. **Recuperar contraseña:** la app pide un código, así que en **Authentication** → **Emails** →
-   **Reset password** el mensaje debe mostrarlo. Deja el cuerpo así:
+   **Reset password** el mensaje debe mostrarlo. La plantilla es una sola para todos,
+   así que conviene escribirla en los dos idiomas:
    ```html
-   <h2>Recuperar tu contraseña de Notable</h2>
-   <p>Escribe este código en la app: <strong>{{ .Token }}</strong></p>
+   <h2>Recuperar tu contraseña de Notable / Reset your Notable password</h2>
+   <p>Escribe este código en la app / Enter this code in the app: <strong>{{ .Token }}</strong></p>
    ```
 
 ### 2.4 Datos para la app

@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use notable_api::SyncStatus;
+use notable_i18n::{t, tf};
 use notable_sync::{Remote, Supabase, SyncError, now_ms};
 use tauri::{AppHandle, Manager};
 
@@ -58,7 +59,7 @@ impl SyncHandle {
     pub fn info(&self) -> Info {
         self.info.lock().map(|i| i.clone()).unwrap_or(Info {
             status: SyncStatus::Error,
-            error: "estado bloqueado".into(),
+            error: t!("estado bloqueado", "state is locked").into(),
             revision: 0,
         })
     }
@@ -115,10 +116,16 @@ fn with_data<T>(
     f: impl FnOnce(&mut Data) -> Result<T, String>,
 ) -> Result<T, String> {
     let state = app.state::<AppState>();
-    let mut guard = state.0.lock().map_err(|_| "estado bloqueado".to_owned())?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| t!("estado bloqueado", "state is locked").to_owned())?;
     match guard.as_mut() {
         Ok(data) => f(data),
-        Err(e) => Err(format!("no se pudo abrir la base de datos: {e}")),
+        Err(e) => Err(tf!(
+            "no se pudo abrir la base de datos: {e}",
+            "could not open the database: {e}"
+        )),
     }
 }
 

@@ -14,10 +14,11 @@
     "windows": [
       {
         "title": "Notable",
-        "width": 900,
-        "height": 700,
+        "width": 1240,
+        "height": 760,
         "minWidth": 360,
-        "minHeight": 480
+        "minHeight": 480,
+        "dragDropEnabled": false
       }
     ],
     "security": {

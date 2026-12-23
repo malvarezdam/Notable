@@ -72,17 +72,154 @@ select {
   background: var(--bg);
 }
 
-main {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 16px;
+/* Barra superior fija; debajo, navegación | contenido | ajustes. */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 
-header {
+.tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.shell {
   display: flex;
   align-items: flex-start;
+}
+
+main {
+  flex: 1;
+  min-width: 0;
+  padding: 20px 24px 72px;
+}
+
+.content {
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Panel de navegación */
+.sidebar {
+  position: sticky;
+  top: 56px;
+  flex: none;
+  width: 270px;
+  height: calc(100vh - 56px);
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+
+.sidebar .search {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.sidebar ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-shade {
+  display: none;
+}
+
+.nav-home,
+.nav-name,
+.nav-toggle {
+  border: none;
+  background: none;
+  border-radius: 6px;
+  color: var(--text);
+  text-align: left;
+}
+
+.nav-home,
+.nav-name,
+button.nav-toggle {
+  cursor: pointer;
+}
+
+.nav-home {
+  width: 100%;
+  padding: 7px 10px;
+}
+
+.nav-row {
+  display: flex;
+  align-items: center;
+}
+
+.nav-toggle {
+  flex: none;
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+.nav-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  padding: 6px 8px;
+}
+
+.nav-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-text small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.nav-grade {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-grade:not(.pass, .fail) {
+  color: var(--muted);
+}
+
+.nav-home:hover,
+.nav-name:hover,
+button.nav-toggle:hover {
+  background: var(--bg);
+}
+
+.nav-home.here,
+.nav-row.here .nav-name {
+  background: var(--accent-soft);
+  font-weight: 600;
 }
 
 /* Botón para subir un nivel */
@@ -330,6 +467,142 @@ header {
   padding: 8px 0;
 }
 
+/* Avance, orden y vista */
+.list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+
+.progress {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+progress {
+  width: 120px;
+  height: 6px;
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+}
+
+progress::-webkit-progress-bar {
+  background: var(--line);
+}
+
+progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.sort select {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.segments {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segment {
+  width: 36px;
+  height: 32px;
+  border: none;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.segment.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Títulos de las columnas: mismas medidas que las filas. */
+.list-head {
+  display: flex;
+  gap: 8px;
+  padding: 0 9px 6px 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.list-head .main {
+  flex: 1;
+  padding-left: 32px;
+}
+
+.list-head .grade {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.list-head .weight {
+  font-size: 12px;
+}
+
+.list-head .actions {
+  width: 96px;
+}
+
+.list-head.cards {
+  display: none;
+}
+
+/* Ordenar arrastrando */
+.handle {
+  flex: none;
+  width: 24px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: grab;
+}
+
+.handle:hover {
+  opacity: 1;
+  background: var(--line);
+}
+
+.row.dragged {
+  opacity: 0.4;
+}
+
+.row.drop-above {
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+
+.row.drop-below {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
 /* Lista */
 .list {
   list-style: none;
@@ -430,13 +703,23 @@ header {
   color: var(--muted);
 }
 
+.weight {
+  flex: none;
+  width: 86px;
+}
+
+.bases .weight {
+  width: 226px;
+}
+
 .weight select.base {
   max-width: 130px;
   font-size: 13px;
 }
 
 .grade {
-  min-width: 56px;
+  flex: none;
+  width: 72px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -444,7 +727,7 @@ header {
 }
 
 .grade.partial {
-  color: var(--muted);
+  font-weight: 400;
 }
 
 input.grade-input,
@@ -465,6 +748,10 @@ input.number.pct {
 .panel input.number {
   width: 110px;
   text-align: left;
+}
+
+input.grade-input.fail {
+  color: var(--fail);
 }
 
 input.invalid {
@@ -530,6 +817,7 @@ input.text {
 /* Avisos flotantes */
 .toast {
   position: fixed;
+  z-index: 20;
   left: 50%;
   bottom: 16px;
   transform: translateX(-50%);
@@ -561,10 +849,198 @@ input.text {
   color: #fff;
 }
 
+/* Computador: los ajustes quedan a la derecha y se desplazan aparte. */
+@media (min-width: 1180px) {
+  .content.docked {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto 1fr;
+    column-gap: 24px;
+    align-items: start;
+  }
+
+  .content.docked .settings {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    position: sticky;
+    top: 76px;
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
+    margin-bottom: 0;
+  }
+
+  .content.docked .body {
+    grid-column: 1;
+  }
+}
+
+/* Con lo justo para las tres zonas, los costados y el peso se angostan. */
+@media (min-width: 1180px) and (max-width: 1365px) {
+  .sidebar {
+    width: 230px;
+  }
+
+  main {
+    padding-inline: 16px;
+  }
+
+  .content.docked {
+    grid-template-columns: minmax(0, 1fr) 290px;
+    column-gap: 16px;
+  }
+
+  .content.docked .bases .weight {
+    width: 186px;
+  }
+
+  .content.docked .weight select.base {
+    width: 100px;
+  }
+
+  .content.docked .sort > span {
+    display: none;
+  }
+}
+
+/* Con espacio, las etiquetas van al lado del nombre. */
+@media (min-width: 1000px) {
+  .list:not(.cards) .row .main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .list:not(.cards) .row .name {
+    flex: 1 1 auto;
+    width: auto;
+  }
+
+  .list:not(.cards) .meta {
+    padding-bottom: 0;
+  }
+}
+
+/* Ventana angosta: la navegación se abre encima. */
+@media (max-width: 999px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 9;
+    width: min(320px, 86vw);
+    height: auto;
+    box-shadow: 0 0 32px rgb(0 0 0 / 0.3);
+  }
+
+  .nav-shade {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 8;
+    background: rgb(0 0 0 / 0.4);
+  }
+
+  .nav-name,
+  .nav-home,
+  .nav-toggle {
+    min-height: 40px;
+  }
+
+  main {
+    padding: 16px 16px 72px;
+  }
+}
+
+/* Tarjetas: ocupan todo el ancho en columnas. */
+.list.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  gap: 12px;
+  background: none;
+  border: none;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.cards .row {
+  flex-wrap: wrap;
+  align-content: space-between;
+  row-gap: 6px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.cards .row:hover {
+  border-color: var(--accent);
+}
+
+.cards .row .main,
+.cards .row .editing {
+  flex: 1 1 calc(100% - 40px);
+}
+
+.cards .row .name {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cards .row .weight {
+  width: auto;
+}
+
+.cards .row .empty-cell {
+  display: none;
+}
+
+.cards .row .grade,
+.cards .row .grade-input {
+  order: 1;
+  margin-left: auto;
+}
+
+.cards .row .grade {
+  width: auto;
+  font-size: 24px;
+}
+
 /* Teléfono */
 @media (max-width: 520px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+
+  /* Las migas pasan a una segunda línea. */
+  .crumbs {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .tools {
+    margin-left: auto;
+  }
+
+  .sort > span {
+    display: none;
+  }
+
+  .list-bar {
+    column-gap: 8px;
+  }
+
+  .progress progress {
+    display: none;
+  }
+
+  .sort select {
+    max-width: 140px;
+  }
+
   main {
-    padding: 12px;
+    padding: 12px 12px 72px;
   }
 
   .summary {
@@ -579,6 +1055,10 @@ input.text {
     font-size: 28px;
   }
 
+  .list-head {
+    display: none;
+  }
+
   /* La fila se parte en dos: nombre arriba; peso, nota y acciones abajo. */
   .row {
     flex-wrap: wrap;
@@ -587,16 +1067,33 @@ input.text {
 
   .row .main,
   .row .editing {
-    flex-basis: 100%;
+    flex-basis: calc(100% - 40px);
   }
 
-  .row .weight {
+  .row .weight,
+  .bases .row .weight {
+    width: auto;
     margin-left: 10px;
   }
 
   .row .grade-input,
   .row .grade {
     margin-left: auto;
+  }
+
+  /* Con "respecto a" no cabe todo abajo: las acciones suben junto al nombre. */
+  .bases:not(.cards) .row .main {
+    flex: 1 1 calc(100% - 140px);
+  }
+
+  .bases:not(.cards) .row .editing {
+    flex-basis: 100%;
+  }
+
+  .bases:not(.cards) .row .weight,
+  .bases:not(.cards) .row .grade,
+  .bases:not(.cards) .row .grade-input {
+    order: 1;
   }
 
   .icon,
@@ -682,6 +1179,19 @@ button:disabled {
     height: 40px;
   }
 
+  .list-head .actions {
+    width: 120px;
+  }
+
+  /* Arrastrar no funciona con el dedo: se ordena con ↑ y ↓ al renombrar. */
+  .handle {
+    display: none;
+  }
+
+  .list-head .main {
+    padding-left: 10px;
+  }
+
   .row .name {
     padding: 10px;
   }
@@ -730,13 +1240,24 @@ button:disabled {
   box-shadow: 0 8px 32px rgb(0 0 0 / 0.25);
 }
 
+.dialog.wide {
+  max-width: 560px;
+  overflow-y: auto;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .dialog h2 {
   margin: 0 0 4px;
   font-size: 17px;
   overflow-wrap: anywhere;
 }
 
-.dialog .buttons {
+.dialog > .buttons {
   display: flex;
   justify-content: flex-end;
   margin-top: 8px;
@@ -786,7 +1307,11 @@ button:disabled {
 
 /* Teléfono detectado antes de cargar: mismo diseño aunque esté girado. */
 html[data-device="phone"] main {
-  padding: 12px;
+  padding: 12px 12px 72px;
+}
+
+html[data-device="phone"] .list-head {
+  display: none;
 }
 
 html[data-device="phone"] .row {
@@ -794,12 +1319,13 @@ html[data-device="phone"] .row {
   row-gap: 2px;
 }
 
-html[data-device="phone"] .row .main,
+html[data-device="phone"] .list:not(.bases) .row .main,
 html[data-device="phone"] .row .editing {
-  flex-basis: 100%;
+  flex-basis: calc(100% - 40px);
 }
 
 html[data-device="phone"] .row .weight {
+  width: auto;
   margin-left: 10px;
 }
 

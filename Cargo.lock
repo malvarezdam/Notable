@@ -2410,6 +2410,7 @@ checksum = "60993920e071b0c9b66f14e2b32740a4e27ffc82854dcd72035887f336a09a28"
 name = "notable-api"
 version = "1.0.0"
 dependencies = [
+ "notable-i18n",
  "serde",
 ]
 
@@ -2419,6 +2420,7 @@ version = "1.0.0"
 dependencies = [
  "notable-api",
  "notable-core",
+ "notable-i18n",
  "notable-state",
  "notable-store",
  "notable-sync",
@@ -2434,10 +2436,15 @@ dependencies = [
 name = "notable-core"
 version = "1.0.0"
 dependencies = [
+ "notable-i18n",
  "serde",
  "serde_json",
  "uuid",
 ]
+
+[[package]]
+name = "notable-i18n"
+version = "1.0.0"
 
 [[package]]
 name = "notable-state"
@@ -2445,6 +2452,7 @@ version = "1.0.0"
 dependencies = [
  "notable-api",
  "notable-core",
+ "notable-i18n",
  "notable-store",
  "notable-sync",
 ]
@@ -2455,6 +2463,7 @@ version = "1.0.0"
 dependencies = [
  "js-sys",
  "notable-core",
+ "notable-i18n",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2468,6 +2477,7 @@ version = "1.0.0"
 dependencies = [
  "js-sys",
  "notable-core",
+ "notable-i18n",
  "notable-store",
  "serde",
  "serde_json",
@@ -2485,6 +2495,7 @@ dependencies = [
  "console_error_panic_hook",
  "leptos",
  "notable-api",
+ "notable-i18n",
  "notable-state",
  "notable-store",
  "notable-sync",

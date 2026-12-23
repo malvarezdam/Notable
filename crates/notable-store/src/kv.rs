@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use notable_core::{Node, NodeId, Tree};
+use notable_i18n::tf;
 use serde::{Deserialize, Serialize};
 
 use crate::{Backup, Result, StoreError, SyncRow, now_ms};
@@ -202,7 +203,7 @@ impl<B: Backend> KvStore<B> {
             });
         };
         let saved: Saved = serde_json::from_str(&text)
-            .map_err(|e| StoreError::Storage(format!("datos dañados: {e}")))?;
+            .map_err(|e| StoreError::Storage(tf!("datos dañados: {e}", "damaged data: {e}")))?;
         if saved.version > FORMAT_VERSION {
             return Err(StoreError::NewerSchema {
                 found: saved.version,

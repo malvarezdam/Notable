@@ -8,6 +8,7 @@ use std::time::Duration;
 use leptos::prelude::{on_cleanup, set_interval, set_timeout, window_event_listener};
 use leptos::task::spawn_local;
 use notable_api::{Change, SyncStatus};
+use notable_i18n::{Lang, set_lang, t, tf};
 use notable_state::{Data, today};
 use notable_store::STORAGE_KEY;
 use notable_sync::{SignUp, SyncError, WebClient, now_ms};
@@ -89,7 +90,10 @@ thread_local! {
 fn with<T>(f: impl FnOnce(&mut Data) -> Result<T, String>) -> Result<T, String> {
     DATA.with_borrow_mut(|data| match data {
         Ok(data) => f(data),
-        Err(e) => Err(format!("no se pudieron abrir los datos: {e}")),
+        Err(e) => Err(tf!(
+            "no se pudieron abrir los datos: {e}",
+            "could not open the data: {e}"
+        )),
     })
 }
 
@@ -218,7 +222,7 @@ fn text(args: &Value, name: &str) -> Result<String, String> {
     args[name]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| format!("falta {name}"))
+        .ok_or_else(|| tf!("falta {name}", "missing {name}"))
 }
 
 fn to_value<T: Serialize>(value: T) -> Result<Value, String> {
@@ -280,6 +284,16 @@ pub async fn dispatch(command: &str, args: Value) -> Result<Value, String> {
                 serde_json::from_value(args["change"].clone()).map_err(|e| e.to_string())?;
             change(|d| d.update(&id, update))
         }
+        "set_language" => {
+            if let Some(lang) = args["lang"].as_str().and_then(Lang::from_code) {
+                set_lang(lang);
+            }
+            // El último error quedó escrito en el idioma anterior.
+            if SYNC.with_borrow(|s| !s.error.is_empty()) {
+                sync_now();
+            }
+            Ok(Value::Null)
+        }
         "account" => {
             let (status, error, revision) =
                 SYNC.with_borrow(|s| (s.status, s.error.clone(), s.revision));
@@ -303,10 +317,16 @@ pub async fn dispatch(command: &str, args: Value) -> Result<Value, String> {
                 SignUp::Session(session) => {
                     with(|d| d.signed_in(&session))?;
                     sync_now();
-                    "Cuenta creada. Ya estás sincronizando."
+                    t!(
+                        "Cuenta creada. Ya estás sincronizando.",
+                        "Account created. You are now syncing."
+                    )
                 }
                 SignUp::ConfirmEmail => {
-                    "Te enviamos un correo para confirmar la cuenta. Ábrelo y después pulsa «Entrar»."
+                    t!(
+                        "Te enviamos un correo para confirmar la cuenta. Ábrelo y después pulsa «Entrar».",
+                        "We sent you an email to confirm the account. Open it and then press “Sign in”."
+                    )
                 }
             })
         }
@@ -320,7 +340,8 @@ pub async fn dispatch(command: &str, args: Value) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "change_password" => {
-            let session = with(|d| d.session())?.ok_or("Primero inicia sesión.")?;
+            let session =
+                with(|d| d.session())?.ok_or(t!("Primero inicia sesión.", "Sign in first."))?;
             let fresh = client
                 .change_password(
                     &session.email,
@@ -331,18 +352,20 @@ pub async fn dispatch(command: &str, args: Value) -> Result<Value, String> {
                 .map_err(message)?;
             with(|d| d.store_session(Some(&fresh)))?;
             sync_now();
-            to_value(
+            to_value(t!(
                 "Contraseña cambiada. En tus otros dispositivos puede que debas entrar con la nueva.",
-            )
+                "Password changed. You may need to sign in with the new one on your other devices."
+            ))
         }
         "send_recovery" => {
             client
                 .send_recovery(&text(&args, "email")?)
                 .await
                 .map_err(message)?;
-            to_value(
+            to_value(t!(
                 "Si hay una cuenta con ese correo, te enviamos un código. Revisa también el spam.",
-            )
+                "If there is an account with that email, we sent you a code. Check your spam folder too."
+            ))
         }
         "reset_password" => {
             let session = client
@@ -355,7 +378,10 @@ pub async fn dispatch(command: &str, args: Value) -> Result<Value, String> {
                 .map_err(message)?;
             with(|d| d.signed_in(&session))?;
             sync_now();
-            to_value("Contraseña cambiada. Ya iniciaste sesión.")
+            to_value(t!(
+                "Contraseña cambiada. Ya iniciaste sesión.",
+                "Password changed. You are now signed in."
+            ))
         }
         "sync_now" => {
             sync_now();
@@ -363,22 +389,36 @@ pub async fn dispatch(command: &str, args: Value) -> Result<Value, String> {
         }
         "export_backup" => {
             let json = with(|d| d.export_backup())?;
-            download_text(&format!("notable-respaldo-{}.json", today()), &json);
-            to_value(Some("Respaldo guardado en tus descargas."))
+            download_text(
+                &tf!(
+                    "notable-respaldo-{}.json",
+                    "notable-backup-{}.json",
+                    today()
+                ),
+                &json,
+            );
+            to_value(Some(t!(
+                "Respaldo guardado en tus descargas.",
+                "Backup saved to your downloads."
+            )))
         }
         "import_backup" => {
-            let picked = pick_text_file()
-                .await
-                .map_err(|_| "no se pudo leer el archivo".to_owned())?;
+            let picked = pick_text_file().await.map_err(|_| {
+                t!("no se pudo leer el archivo", "could not read the file").to_owned()
+            })?;
             let Some(json) = picked.as_string() else {
                 return Ok(Value::Null);
             };
             let count = with(|d| d.import_backup(&json))?;
             sync_soon();
-            to_value(Some(format!(
-                "Respaldo importado ({count} elementos). No se borró nada de lo que ya tenías."
+            to_value(Some(tf!(
+                "Respaldo importado ({count} elementos). No se borró nada de lo que ya tenías.",
+                "Backup imported ({count} items). Nothing you already had was deleted."
             )))
         }
-        other => Err(format!("comando desconocido: {other}")),
+        other => Err(tf!(
+            "comando desconocido: {other}",
+            "unknown command: {other}"
+        )),
     }
 }

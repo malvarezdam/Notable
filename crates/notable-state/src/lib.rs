@@ -4,13 +4,14 @@
 
 use notable_api::{
     Account, Change, ConfigView, Crumb, Destination, Details, ExemptionSettings, FactorSettings,
-    Goal, GoalKind, Item, MinimumSettings, Mode, ReplaceSettings, RulesSettings, Scale,
-    ScaleSettings, Screen, SyncStatus, format_grade, format_number,
+    Goal, GoalKind, Item, MinimumSettings, Mode, OutlineItem, ReplaceSettings, RulesSettings,
+    Scale, ScaleSettings, Screen, SyncStatus, format_grade, format_number,
 };
 use notable_core::{
     Aggregation, Conversion, Effect, Evaluation, Exemption, Factor, GradeConfig, Minimum, NodeId,
-    ReplaceTarget, Replacement, Requirement, Rounding, Rules, Tree, Warning,
+    NodeResult, ReplaceTarget, Replacement, Requirement, Rounding, Rules, Tree, Warning,
 };
+use notable_i18n::{t, tf};
 use notable_store::{Store, SyncRow};
 use notable_sync::{RemoteRow, Session};
 
@@ -81,7 +82,29 @@ impl Data {
                 .children(current)
                 .map(|c| self.item(&eval, c.id))
                 .collect(),
+            outline: self.outline(&eval),
         })
+    }
+
+    /// Todo el árbol visible, en profundidad.
+    fn outline(&self, eval: &Evaluation) -> Vec<OutlineItem> {
+        let mut list = Vec::new();
+        let mut stack: Vec<(NodeId, usize)> = self.tree.roots().map(|n| (n.id, 0)).collect();
+        stack.reverse();
+        while let Some((id, depth)) = stack.pop() {
+            let result = eval.get(id).expect("nodo visible");
+            let children: Vec<NodeId> = self.tree.children(Some(id)).map(|c| c.id).collect();
+            list.push(OutlineItem {
+                id: id.to_string(),
+                name: self.name(id),
+                depth,
+                has_children: !children.is_empty(),
+                display: display(result),
+                passed: result.passed(),
+            });
+            stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
+        }
+        list
     }
 
     /// Crea un nodo al final de `parent` y devuelve su id.
@@ -121,12 +144,16 @@ impl Data {
     /// Mueve un nodo una posición arriba (`-1`) o abajo (`+1`) entre sus hermanos.
     pub fn shift(&mut self, id: &str, delta: i32) -> Result<()> {
         let id = parse_id(id)?;
-        let parent = self.tree.get(id).ok_or("no existe el nodo")?.parent;
+        let parent = self
+            .tree
+            .get(id)
+            .ok_or(t!("no existe el nodo", "that item does not exist"))?
+            .parent;
         let siblings: Vec<NodeId> = self.tree.children(parent).map(|c| c.id).collect();
         let index = siblings
             .iter()
             .position(|s| *s == id)
-            .ok_or("nodo oculto")?;
+            .ok_or(t!("nodo oculto", "hidden item"))?;
         let target = index as i64 + i64::from(delta);
         if target < 0 || target >= siblings.len() as i64 {
             return Ok(());
@@ -141,10 +168,14 @@ impl Data {
     /// mismo y lo que tiene adentro. En orden del árbol, con su profundidad.
     pub fn destinations(&self, id: &str) -> Result<Vec<Destination>> {
         let id = parse_id(id)?;
-        let parent = self.tree.get(id).ok_or("no existe el nodo")?.parent;
+        let parent = self
+            .tree
+            .get(id)
+            .ok_or(t!("no existe el nodo", "that item does not exist"))?
+            .parent;
         let mut list = vec![Destination {
             id: None,
-            name: "Inicio".to_owned(),
+            name: t!("Inicio", "Home").to_owned(),
             depth: 0,
             current: parent.is_none(),
             has_grade: false,
@@ -174,15 +205,23 @@ impl Data {
     pub fn move_to(&mut self, id: &str, parent: Option<&str>) -> Result<()> {
         let id = parse_id(id)?;
         let parent = parent.map(parse_id).transpose()?;
-        if self.tree.get(id).ok_or("no existe el nodo")?.parent == parent {
+        if self
+            .tree
+            .get(id)
+            .ok_or(t!("no existe el nodo", "that item does not exist"))?
+            .parent
+            == parent
+        {
             return Ok(());
         }
         self.tree
             .move_node(id, parent, usize::MAX)
             .map_err(|e| match e {
-                notable_core::TreeError::Cycle(_) => {
-                    "no se puede mover algo dentro de sí mismo".to_owned()
-                }
+                notable_core::TreeError::Cycle(_) => t!(
+                    "no se puede mover algo dentro de sí mismo",
+                    "an item cannot be moved inside itself"
+                )
+                .to_owned(),
                 e => e.to_string(),
             })?;
         self.save()
@@ -291,13 +330,15 @@ impl Data {
         };
         let message = match status {
             SyncStatus::SignedOut if !error.is_empty() => error.to_owned(),
-            SyncStatus::SignedOut => {
-                "Sin cuenta: tus notas se guardan solo en este dispositivo.".into()
-            }
-            SyncStatus::Syncing => "Sincronizando…".into(),
+            SyncStatus::SignedOut => t!(
+                "Sin cuenta: tus notas se guardan solo en este dispositivo.",
+                "No account: your grades are saved only on this device."
+            )
+            .into(),
+            SyncStatus::Syncing => t!("Sincronizando…", "Syncing…").into(),
             SyncStatus::Synced => match self.last_sync() {
-                Some(t) => format!("Sincronizado {}", ago(t)),
-                None => "Sincronizado".into(),
+                Some(t) => tf!("Sincronizado {}", "Synced {}", ago(t)),
+                None => t!("Sincronizado", "Synced").into(),
             },
             SyncStatus::Offline | SyncStatus::Error => error.to_owned(),
         };
@@ -350,16 +391,19 @@ impl Data {
 
     /// Respaldo en JSON de todo (incluidos los borrados, para poder restaurarlos).
     pub fn export_backup(&self) -> Result<String> {
-        self.store
-            .export_json()
-            .map_err(|e| format!("no se pudo crear el respaldo: {e}"))
+        self.store.export_json().map_err(|e| {
+            tf!(
+                "no se pudo crear el respaldo: {e}",
+                "could not create the backup: {e}"
+            )
+        })
     }
 
     /// Importa un respaldo **sin borrar nada**: lo del respaldo reemplaza a lo que tenga el mismo
     /// id y lo demás se conserva. Devuelve cuántas cosas trae el respaldo.
     pub fn import_backup(&mut self, json: &str) -> Result<usize> {
         let count = notable_store::Backup::from_json(json)
-            .map_err(|e| format!("no se pudo importar: {e}"))?
+            .map_err(|e| tf!("no se pudo importar: {e}", "could not import: {e}"))?
             .nodes
             .len();
         // Si el resultado no es válido, la base no cambia. Lo importado queda pendiente de
@@ -367,7 +411,7 @@ impl Data {
         self.tree = self
             .store
             .import_json(json)
-            .map_err(|e| format!("no se pudo importar: {e}"))?;
+            .map_err(|e| tf!("no se pudo importar: {e}", "could not import: {e}"))?;
         Ok(count)
     }
 
@@ -375,7 +419,7 @@ impl Data {
         self.store
             .save(&mut self.tree)
             .map(|_| ())
-            .map_err(|e| format!("no se pudo guardar: {e}"))
+            .map_err(|e| tf!("no se pudo guardar: {e}", "could not save: {e}"))
     }
 
     fn name(&self, id: NodeId) -> String {
@@ -398,8 +442,9 @@ impl Data {
 
         // "= 25 % de Tareas" cuando el peso se expresó respecto a otro nivel.
         let weight_note = match (node.weight_base, node.parent) {
-            (Some(base), Some(parent)) if base != parent && node.weight.is_some() => Some(format!(
+            (Some(base), Some(parent)) if base != parent && node.weight.is_some() => Some(tf!(
                 "= {} % de {}",
+                "= {}% of {}",
                 format_number(result.weight),
                 self.name(parent)
             )),
@@ -410,15 +455,21 @@ impl Data {
         let rules = &node.rules;
         if rules.drop_lowest > 0 {
             badges.push(if rules.drop_lowest == 1 {
-                "Elimina la peor".to_owned()
+                t!("Elimina la peor", "Drops the lowest").to_owned()
             } else {
-                format!("Elimina las {} peores", rules.drop_lowest)
+                tf!(
+                    "Elimina las {} peores",
+                    "Drops the {} lowest",
+                    rules.drop_lowest
+                )
             });
         }
         if let Some(rep) = rules.replaces {
             badges.push(match rep.target {
-                ReplaceTarget::Lowest => "Reemplaza a la peor".to_owned(),
-                ReplaceTarget::Node(t) => format!("Reemplaza a {}", self.name(t)),
+                ReplaceTarget::Lowest => {
+                    t!("Reemplaza a la peor", "Replaces the lowest").to_owned()
+                }
+                ReplaceTarget::Node(t) => tf!("Reemplaza a {}", "Replaces {}", self.name(t)),
             });
         }
         if let Some(ex) = rules.exemption {
@@ -426,37 +477,46 @@ impl Data {
                 .parent
                 .and_then(|p| eval.get(p))
                 .map_or(config, |r| r.config);
-            badges.push(format!(
+            badges.push(tf!(
                 "Eximible desde {}",
+                "Exempt from {}",
                 format_grade(ex.threshold, parent_config.decimals)
             ));
         }
         if let Some(min) = rules.minimum {
-            badges.push(format!(
+            badges.push(tf!(
                 "Mínimo {}",
+                "Minimum {}",
                 format_grade(min.grade, config.decimals)
             ));
         }
         if let Some(f) = rules.factor {
-            badges.push(format!(
+            badges.push(tf!(
                 "Factor {} a {}",
+                "Factor {} to {}",
                 format_number(f.min),
                 format_number(f.max)
             ));
         }
 
         let effect = result.effect.map(|e| match e {
-            Effect::Dropped => "Eliminada (de las peores)".to_owned(),
-            Effect::Replaced { by } => format!("Reemplazada por {}", self.name(by)),
-            Effect::Replaces { node } => format!("Reemplaza a {}", self.name(node)),
-            Effect::Unused => "No se usó".to_owned(),
-            Effect::Exempt => "Eximida".to_owned(),
+            Effect::Dropped => {
+                t!("Eliminada (de las peores)", "Dropped (among the lowest)").to_owned()
+            }
+            Effect::Replaced { by } => tf!("Reemplazada por {}", "Replaced by {}", self.name(by)),
+            Effect::Replaces { node } => tf!("Reemplaza a {}", "Replaces {}", self.name(node)),
+            Effect::Unused => t!("No se usó", "Not used").to_owned(),
+            Effect::Exempt => t!("Eximida", "Exempt").to_owned(),
         });
         // El factor no es un efecto de una regla del padre, pero se muestra igual.
         let effect = effect.or_else(|| {
-            result
-                .factor
-                .map(|f| format!("Multiplica la nota por {}", format_number(f)))
+            result.factor.map(|f| {
+                tf!(
+                    "Multiplica la nota por {}",
+                    "Multiplies the grade by {}",
+                    format_number(f)
+                )
+            })
         });
 
         Item {
@@ -465,10 +525,7 @@ impl Data {
             is_leaf: self.tree.is_leaf(id),
             grade: node.grade,
             value: result.grade,
-            display: result.grade.map_or_else(
-                || "—".to_owned(),
-                |g| format_grade(config.apply_rounding(g), config.decimals),
-            ),
+            display: display(result),
             complete: result.complete,
             passed: result.passed(),
             children: self.tree.children(Some(id)).count(),
@@ -482,6 +539,11 @@ impl Data {
             weight_note,
             credits: node.credits,
             is_factor: node.rules.factor.is_some(),
+            excluded: matches!(
+                result.effect,
+                Some(Effect::Dropped | Effect::Replaced { .. } | Effect::Unused | Effect::Exempt)
+            ),
+            share: result.weight,
             effect,
             badges,
             warnings: eval
@@ -573,17 +635,19 @@ impl Data {
                         .map_or(1, |c: GradeConfig| c.decimals)
                 };
                 let first = missing.first().map(|m| m.node);
-                let title = format!(
+                let title = tf!(
                     "Necesitas {}",
+                    "You need {}",
                     format_grade(grade, first.map_or(1, decimals))
                 );
                 let same_value = missing.iter().all(|m| (m.grade - grade).abs() < 1e-9);
                 let detail = if missing.len() == 1 {
-                    format!("en {}", self.name(missing[0].node))
+                    tf!("en {}", "in {}", self.name(missing[0].node))
                 } else if same_value {
                     let names: Vec<String> = missing.iter().map(|m| self.name(m.node)).collect();
-                    format!(
+                    tf!(
                         "en cada una de las {} que faltan: {}",
+                        "in each of the {} left: {}",
                         missing.len(),
                         names.join(", ")
                     )
@@ -598,7 +662,11 @@ impl Data {
                             )
                         })
                         .collect();
-                    format!("en lo que falta: {}", parts.join(", "))
+                    tf!(
+                        "en lo que falta: {}",
+                        "in what is left: {}",
+                        parts.join(", ")
+                    )
                 };
                 Goal {
                     kind: GoalKind::Needed,
@@ -609,23 +677,35 @@ impl Data {
             Requirement::AlreadyMet => Goal {
                 kind: GoalKind::Met,
                 title: if complete {
-                    "Objetivo cumplido".to_owned()
+                    t!("Objetivo cumplido", "Target reached").to_owned()
                 } else {
-                    "Objetivo asegurado".to_owned()
+                    t!("Objetivo asegurado", "Target secured").to_owned()
                 },
                 detail: if complete {
-                    "Llegaste al objetivo.".to_owned()
+                    t!("Llegaste al objetivo.", "You reached your target.").to_owned()
                 } else {
-                    "Lo logras aunque saques la nota mínima en lo que falta.".to_owned()
+                    t!(
+                        "Lo logras aunque saques la nota mínima en lo que falta.",
+                        "You will reach it even with the lowest grade in what is left."
+                    )
+                    .to_owned()
                 },
             },
             Requirement::Unreachable => Goal {
                 kind: GoalKind::Unreachable,
-                title: "No alcanzable".to_owned(),
+                title: t!("No alcanzable", "Out of reach").to_owned(),
                 detail: if complete {
-                    "Ya no quedan notas por ingresar.".to_owned()
+                    t!(
+                        "Ya no quedan notas por ingresar.",
+                        "There are no grades left to enter."
+                    )
+                    .to_owned()
                 } else {
-                    "Ni con la nota máxima en todo lo que falta.".to_owned()
+                    t!(
+                        "Ni con la nota máxima en todo lo que falta.",
+                        "Not even with the highest grade in everything left."
+                    )
+                    .to_owned()
                 },
             },
         }
@@ -635,38 +715,76 @@ impl Data {
         let grade = |g: f64| format_grade(g, config.decimals);
         match warning {
             Warning::WeightsDontSum { total, .. } => {
-                format!("Los pesos suman {} %, no 100 %.", format_number(*total))
+                tf!(
+                    "Los pesos suman {} %, no 100 %.",
+                    "Weights add up to {}%, not 100%.",
+                    format_number(*total)
+                )
             }
-            Warning::ContradictoryWeights { total, .. } => format!(
+            Warning::ContradictoryWeights { total, .. } => tf!(
                 "Los pesos de distintos niveles no cuadran: suman {} % aquí.",
+                "Weights from different levels do not match: they add up to {}% here.",
                 format_number(*total)
             ),
-            Warning::MissingWeight { .. } => "No tiene peso: cuenta 0 %.".to_owned(),
-            Warning::InvalidWeightBase { .. } => {
-                "Su peso era respecto a un nivel que ya no lo contiene; se usa respecto al padre."
-                    .to_owned()
-            }
-            Warning::UnconvertibleWeight { .. } => {
-                "Su peso no se puede convertir: un nivel intermedio vale 0 %.".to_owned()
-            }
+            Warning::MissingWeight { .. } => t!(
+                "No tiene peso: cuenta 0 %.",
+                "It has no weight: counts as 0%."
+            )
+            .to_owned(),
+            Warning::InvalidWeightBase { .. } => t!(
+                "Su peso era respecto a un nivel que ya no lo contiene; \
+ se usa respecto al padre.",
+                "Its weight was relative to a level that no longer contains it; \
+ the level above is used."
+            )
+            .to_owned(),
+            Warning::UnconvertibleWeight { .. } => t!(
+                "Su peso no se puede convertir: un nivel intermedio vale 0 %.",
+                "Its weight cannot be converted: a level in between is worth 0%."
+            )
+            .to_owned(),
             Warning::GradeOutOfScale { grade: g, .. } => {
-                format!("La nota {} está fuera de la escala.", grade(*g))
+                tf!(
+                    "La nota {} está fuera de la escala.",
+                    "Grade {} is outside the scale.",
+                    grade(*g)
+                )
             }
             Warning::TargetOutOfScale { target, .. } => {
-                format!("El objetivo {} está fuera de la escala.", grade(*target))
+                tf!(
+                    "El objetivo {} está fuera de la escala.",
+                    "Target {} is outside the scale.",
+                    grade(*target)
+                )
             }
-            Warning::MissingCredits { .. } => "No tiene créditos: cuenta 0.".to_owned(),
-            Warning::InvalidReplaceTarget { .. } => {
-                "Reemplaza a una evaluación que ya no está; no reemplaza nada.".to_owned()
-            }
+            Warning::MissingCredits { .. } => t!(
+                "No tiene créditos: cuenta 0.",
+                "It has no credits: counts as 0."
+            )
+            .to_owned(),
+            Warning::InvalidReplaceTarget { .. } => t!(
+                "Reemplaza a una evaluación que ya no está; no reemplaza nada.",
+                "It replaces an assessment that is gone; it replaces nothing."
+            )
+            .to_owned(),
             Warning::MinimumNotMet { minimum, .. } => {
-                format!(
+                tf!(
                     "No llega al mínimo de {}: reprueba el nivel de arriba.",
+                    "Below the minimum of {}: the level above is failed.",
                     grade(*minimum)
                 )
             }
         }
     }
+}
+
+/// La nota formateada según su escala, o "—" si no hay.
+fn display(result: &NodeResult) -> String {
+    let config = result.config;
+    result.grade.map_or_else(
+        || "—".to_owned(),
+        |g| format_grade(config.apply_rounding(g), config.decimals),
+    )
 }
 
 fn to_settings(config: &GradeConfig) -> ScaleSettings {
@@ -735,17 +853,18 @@ fn to_rules(r: &RulesSettings) -> Result<Rules> {
 }
 
 fn parse_id(id: &str) -> Result<NodeId> {
-    id.parse().map_err(|_| format!("id inválido: {id}"))
+    id.parse()
+        .map_err(|_| tf!("id inválido: {id}", "invalid id: {id}"))
 }
 
 /// "hace 3 min" desde una hora en milisegundos.
 fn ago(ms: i64) -> String {
     let minutes = (notable_sync::now_ms() - ms).max(0) / 60_000;
     match minutes {
-        0 => "recién".to_owned(),
-        1..=59 => format!("hace {minutes} min"),
-        60..=1439 => format!("hace {} h", minutes / 60),
-        _ => format!("hace {} días", minutes / 1440),
+        0 => t!("recién", "just now").to_owned(),
+        1..=59 => tf!("hace {minutes} min", "{minutes} min ago"),
+        60..=1439 => tf!("hace {} h", "{} h ago", minutes / 60),
+        _ => tf!("hace {} días", "{} days ago", minutes / 1440),
     }
 }
 
@@ -822,6 +941,55 @@ mod tests {
 
         data.restore(&unit).unwrap();
         assert_eq!(data.screen(Some(&course)).unwrap().children.len(), 1);
+    }
+
+    #[test]
+    fn outline_lists_the_whole_tree() {
+        let mut data = Data::in_memory().unwrap();
+        let course = data.create(None, "Física").unwrap();
+        let unit = data.create(Some(&course), "Unidad 1").unwrap();
+        let exam = data.create(Some(&unit), "C1").unwrap();
+        data.create(None, "Química").unwrap();
+        data.set_grade(&exam, Some(3.0)).unwrap();
+
+        // Es el mismo desde cualquier pantalla.
+        let outline = data.screen(Some(&unit)).unwrap().outline;
+        assert_eq!(outline, data.screen(None).unwrap().outline);
+        let rows: Vec<_> = outline
+            .iter()
+            .map(|o| (o.name.as_str(), o.depth, o.has_children, o.display.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Física", 0, true, "3,0"),
+                ("Unidad 1", 1, true, "3,0"),
+                ("C1", 2, false, "3,0"),
+                ("Química", 0, false, "—"),
+            ]
+        );
+        assert_eq!(outline[0].passed, Some(false));
+
+        data.delete(&unit).unwrap();
+        assert_eq!(data.screen(None).unwrap().outline.len(), 2);
+    }
+
+    /// Arrastrar una fila usa `shift` con saltos de más de un lugar.
+    #[test]
+    fn shift_can_jump_several_places() {
+        let mut data = Data::in_memory().unwrap();
+        let ids: Vec<String> = ["A", "B", "C", "D"]
+            .iter()
+            .map(|n| data.create(None, n).unwrap())
+            .collect();
+        let names = |data: &Data| -> String {
+            let screen = data.screen(None).unwrap();
+            screen.children.iter().map(|c| c.name.as_str()).collect()
+        };
+        data.shift(&ids[0], 2).unwrap();
+        assert_eq!(names(&data), "BCAD");
+        data.shift(&ids[3], -3).unwrap();
+        assert_eq!(names(&data), "DBCA");
     }
 
     #[test]

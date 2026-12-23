@@ -1,6 +1,7 @@
 //! Archivo de respaldo en JSON.
 
 use notable_core::Node;
+use notable_i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 
 use crate::StoreError;
@@ -38,16 +39,18 @@ impl Backup {
     }
 
     pub fn from_json(json: &str) -> Result<Self, StoreError> {
-        let backup: Self = serde_json::from_str(json)
-            .map_err(|e| StoreError::InvalidBackup(format!("no se pudo leer: {e}")))?;
+        let backup: Self = serde_json::from_str(json).map_err(|e| {
+            StoreError::InvalidBackup(tf!("no se pudo leer: {e}", "could not read it: {e}"))
+        })?;
         if backup.format != BACKUP_FORMAT {
             return Err(StoreError::InvalidBackup(
-                "no es un respaldo de Notable".into(),
+                t!("no es un respaldo de Notable", "it is not a Notable backup").into(),
             ));
         }
         if backup.version > BACKUP_VERSION {
-            return Err(StoreError::InvalidBackup(format!(
+            return Err(StoreError::InvalidBackup(tf!(
                 "es de una versión más nueva de Notable (formato {}); actualiza la app",
+                "it is from a newer version of Notable (format {}); update the app",
                 backup.version
             )));
         }

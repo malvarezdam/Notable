@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+notable-i18n = { path = "../notable-i18n" }
 notable-api = { path = "../notable-api" }
 notable-core = { path = "../notable-core" }
 notable-store = { path = "../notable-store" }

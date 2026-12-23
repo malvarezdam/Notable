@@ -7,10 +7,19 @@ Todos los cambios importantes de Notable. El formato sigue
 ## [Sin publicar]
 
 ### Agregado
+- **Español o inglés** en toda la app (también mensajes y separador decimal), a elección desde la
+  barra superior; la primera vez usa el idioma del dispositivo. Manuales en los dos idiomas.
+- **Panel de navegación** con todo el árbol, notas y buscador.
+- **Ordenar por** nombre, nota, peso o pendientes, vista de **lista o tarjetas** y avance de cada
+  nivel. **Arrastrar** filas para ordenarlas con el mouse.
 - **Versión web** en GitHub Pages, instalable en iPhone, con las mismas pantallas y operaciones y
   la misma cuenta. Reconoce sola si es teléfono o PC.
 - **Cambiar contraseña** desde el panel de cuenta (pide la contraseña actual).
 - **Recuperar una contraseña olvidada** con un código enviado por correo, antes de entrar.
+
+### Cambiado
+- En el computador la interfaz es horizontal: navegación, notas y ajustes lado a lado. La ventana se
+  abre más ancha. La cuenta y el respaldo se abren en un diálogo.
 
 ## [1.0.0] - 2026-11-07
 

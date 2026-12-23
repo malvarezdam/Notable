@@ -15,14 +15,12 @@ const PAGE: usize = 500;
 /// Margen para refrescar la sesión antes de que venza.
 const REFRESH_MARGIN_S: i64 = 120;
 
-const OFFLINE: &str = "sin conexión";
-
 /// Cliente de Supabase en el navegador.
 #[derive(Clone, Copy, Default)]
 pub struct WebClient;
 
 fn offline(_: JsValue) -> SyncError {
-    SyncError::Offline(OFFLINE.to_owned())
+    SyncError::Offline(String::new())
 }
 
 /// Hace una petición y devuelve el estado y el cuerpo.
@@ -73,7 +71,7 @@ fn checked(status: u16, text: &str, auth: bool) -> Result<Value, SyncError> {
         match serde_json::from_str(text) {
             Ok(value) => value,
             Err(e) if (200..300).contains(&status) => {
-                return Err(SyncError::Rejected(format!("respuesta inválida: {e}")));
+                return Err(invalid_response(e));
             }
             Err(_) => Value::Null,
         }
@@ -149,8 +147,8 @@ impl WebClient {
         new: &str,
     ) -> Result<Session, SyncError> {
         let session = self.sign_in(email, current).await.map_err(|e| match e {
-            SyncError::Rejected(m) | SyncError::Auth(m) if m == WRONG_CREDENTIALS => {
-                SyncError::Rejected("La contraseña actual no es correcta.".to_owned())
+            SyncError::Rejected(m) | SyncError::Auth(m) if m == wrong_credentials() => {
+                SyncError::Rejected(wrong_current_password().to_owned())
             }
             e => e,
         })?;
@@ -173,16 +171,16 @@ impl WebClient {
         new: &str,
     ) -> Result<Session, SyncError> {
         if new.chars().count() < MIN_PASSWORD {
-            return Err(SyncError::Rejected(WEAK_PASSWORD.to_owned()));
+            return Err(SyncError::Rejected(weak_password().to_owned()));
         }
         let body = json!({ "type": "recovery", "email": email.trim(), "token": code.trim() });
         let session = session_from(self.auth_post("verify", &body).await?)?;
         self.set_password(&session, new)
             .await
             .map_err(|e| match e {
-                SyncError::Rejected(m) | SyncError::Auth(m) => SyncError::Rejected(format!(
-                    "{m} Pide un código nuevo para intentarlo otra vez."
-                )),
+                SyncError::Rejected(m) | SyncError::Auth(m) => {
+                    SyncError::Rejected(ask_new_code(&m))
+                }
                 e => e,
             })?;
         Ok(session)
@@ -227,8 +225,7 @@ impl WebClient {
                 rows.len()
             );
             let value = self.data(session, "GET", &url, None, None).await?;
-            let page: Vec<ItemRow> = serde_json::from_value(value)
-                .map_err(|e| SyncError::Rejected(format!("respuesta inválida: {e}")))?;
+            let page: Vec<ItemRow> = serde_json::from_value(value).map_err(invalid_response)?;
             let count = page.len();
             for item in page {
                 rows.push(to_remote(item)?);

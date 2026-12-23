@@ -23,6 +23,7 @@ mod web;
 
 use std::fmt;
 
+use notable_i18n::{t, tf};
 use notable_store::{Store, StoreError, SyncRow};
 use serde::{Deserialize, Serialize};
 
@@ -92,12 +93,15 @@ impl fmt::Display for SyncError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Offline(_) => {
-                f.write_str("Sin conexión. Los cambios se guardan y se suben al volver.")
+                f.write_str(t!(
+                "Sin conexión. Los cambios se guardan y se suben al volver.",
+                "Offline. Changes are saved and uploaded once you are back online."
+            ))
             }
-            Self::Unavailable(m) => write!(
-                f,
-                "El servidor no responde ({m}). Si el proyecto de Supabase está pausado, reactívalo en supabase.com."
-            ),
+            Self::Unavailable(m) => f.write_str(&tf!(
+                "El servidor no responde ({m}). Si el proyecto de Supabase está pausado, reactívalo en supabase.com.",
+                "The server is not responding ({m}). If the Supabase project is paused, restore it at supabase.com."
+            )),
             Self::Auth(m) | Self::Rejected(m) => f.write_str(m),
             Self::Store(e) => write!(f, "{e}"),
         }

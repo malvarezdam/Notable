@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 notable-api = { path = "../../crates/notable-api" }
+notable-i18n = { path = "../../crates/notable-i18n" }
 notable-core = { path = "../../crates/notable-core" }
 notable-state = { path = "../../crates/notable-state" }
 notable-store = { path = "../../crates/notable-store" }

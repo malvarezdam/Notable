@@ -14,6 +14,7 @@ web = ["dep:notable-state", "dep:notable-sync", "dep:notable-store", "dep:serde_
 [dependencies]
 console_error_panic_hook = "0.1.7"
 leptos = { version = "0.8", features = ["csr"] }
+notable-i18n = { path = "../crates/notable-i18n" }
 notable-api = { path = "../crates/notable-api" }
 notable-state = { path = "../crates/notable-state", optional = true }
 notable-sync = { path = "../crates/notable-sync", optional = true }
@@ -23,4 +24,4 @@ serde_json = { version = "1.0.154", optional = true }
 serde-wasm-bindgen = "0.6.5"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "Element", "EventTarget", "HtmlElement", "Node", "NodeList", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["DataTransfer", "Document", "DragEvent", "Element", "EventTarget", "HtmlElement", "Navigator", "Node", "NodeList", "Storage", "Window"] }

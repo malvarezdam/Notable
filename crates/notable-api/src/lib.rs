@@ -3,7 +3,12 @@
 //! Son datos ya listos para mostrar: la interfaz no calcula nada. Los ids van como texto para
 //! no arrastrar `uuid` a WebAssembly.
 
+mod sort;
+
+use notable_i18n::{Lang, lang, tf};
 use serde::{Deserialize, Serialize};
+
+pub use sort::{SortBy, fold, sort_items};
 
 /// Lo que se ve en pantalla al estar parado en un nodo (o en el inicio).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -16,6 +21,22 @@ pub struct Screen {
     pub details: Option<Details>,
     /// Hijos visibles del nodo actual, en orden.
     pub children: Vec<Item>,
+    /// Todo el árbol, en orden y en profundidad (panel de navegación).
+    #[serde(default)]
+    pub outline: Vec<OutlineItem>,
+}
+
+/// Un nodo en el panel de navegación.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OutlineItem {
+    pub id: String,
+    pub name: String,
+    /// Profundidad (0 = nivel superior).
+    pub depth: usize,
+    pub has_children: bool,
+    /// Nota formateada, o "—" si todavía no hay.
+    pub display: String,
+    pub passed: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -56,6 +77,12 @@ pub struct Item {
     /// Es un factor: no entra al promedio (no lleva peso), multiplica la nota de arriba.
     #[serde(default)]
     pub is_factor: bool,
+    /// Una regla opcional la dejó fuera del cálculo (eliminada, reemplazada, eximida…).
+    #[serde(default)]
+    pub excluded: bool,
+    /// Lo que vale dentro de su padre, en % (ya convertido si el peso era respecto a otro nivel).
+    #[serde(default)]
+    pub share: f64,
     /// Qué le hizo una regla opcional ("Eliminada", "Eximida"…).
     pub effect: Option<String>,
     /// Reglas activas en este nodo, en corto ("Mínimo 4,0").
@@ -289,17 +316,24 @@ pub enum SyncStatus {
     Error,
 }
 
-/// Formatea una nota con `decimals` decimales y coma decimal ("4,5"). La nota ya debe venir
+/// Un número en texto con el separador decimal del idioma ("4,5" en español, "4.5" en inglés).
+pub fn localize(number: &str) -> String {
+    match lang() {
+        Lang::Es => number.replace('.', ","),
+        Lang::En => number.to_owned(),
+    }
+}
+
+/// Formatea una nota con `decimals` decimales y el separador del idioma ("4,5"). La nota ya debe venir
 /// redondeada o truncada según su configuración.
 pub fn format_grade(grade: f64, decimals: u8) -> String {
-    format!("{grade:.*}", usize::from(decimals)).replace('.', ",")
+    localize(&format!("{grade:.*}", usize::from(decimals)))
 }
 
 /// Formatea un número sin ceros de más ("25", "12,5", "33,33").
 pub fn format_number(value: f64) -> String {
     let text = format!("{value:.2}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    text.replace('.', ",")
+    localize(text.trim_end_matches('0').trim_end_matches('.'))
 }
 
 /// Lee una nota escrita por el usuario ("4,5", "4.5", " 60 "). Vacío = sin nota.
@@ -313,7 +347,7 @@ pub fn parse_grade(text: &str) -> Result<Option<f64>, String> {
         .ok()
         .filter(|g| g.is_finite())
         .map(Some)
-        .ok_or_else(|| format!("«{text}» no es un número"))
+        .ok_or_else(|| tf!("«{text}» no es un número", "“{text}” is not a number"))
 }
 
 #[cfg(test)]

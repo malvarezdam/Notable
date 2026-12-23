@@ -1,5 +1,7 @@
 # Seguridad
 
+**Español** · [English](SECURITY.en.md)
+
 ## Reportar una vulnerabilidad
 
 **No abras un issue público.** Usa el reporte privado de GitHub: pestaña

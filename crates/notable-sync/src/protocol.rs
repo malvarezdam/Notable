@@ -2,6 +2,7 @@
 //! los errores. Lo comparten el cliente nativo y el del navegador.
 
 use notable_core::NodeId;
+use notable_i18n::{t, tf};
 use notable_store::SyncRow;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,12 +12,45 @@ use time::format_description::well_known::Rfc3339;
 use crate::{RemoteRow, Session, SyncError};
 
 /// Mensaje cuando el correo o la contraseña no corresponden.
-pub(crate) const WRONG_CREDENTIALS: &str = "Correo o contraseña incorrectos.";
+pub(crate) fn wrong_credentials() -> &'static str {
+    t!(
+        "Correo o contraseña incorrectos.",
+        "Wrong email or password."
+    )
+}
 
 /// Largo mínimo de contraseña que acepta el proyecto de Supabase.
 pub(crate) const MIN_PASSWORD: usize = 6;
 
-pub(crate) const WEAK_PASSWORD: &str = "La contraseña es muy débil (usa al menos 6 caracteres).";
+pub(crate) fn weak_password() -> &'static str {
+    t!(
+        "La contraseña es muy débil (usa al menos 6 caracteres).",
+        "The password is too weak (use at least 6 characters)."
+    )
+}
+
+/// Mensaje al cambiar la contraseña si la actual no corresponde.
+pub(crate) fn wrong_current_password() -> &'static str {
+    t!(
+        "La contraseña actual no es correcta.",
+        "The current password is not correct."
+    )
+}
+
+/// El código ya se gastó: hay que pedir otro.
+pub(crate) fn ask_new_code(message: &str) -> String {
+    tf!(
+        "{message} Pide un código nuevo para intentarlo otra vez.",
+        "{message} Request a new code to try again."
+    )
+}
+
+pub(crate) fn invalid_response(error: impl std::fmt::Display) -> SyncError {
+    SyncError::Rejected(tf!(
+        "respuesta inválida: {error}",
+        "invalid response: {error}"
+    ))
+}
 
 /// Resultado de crear una cuenta.
 #[derive(Debug, PartialEq)]
@@ -54,8 +88,9 @@ pub(crate) struct ItemRow {
 
 /// Cuerpo JSON de una fila para subirla (sin `user_id`: lo pone el servidor).
 pub(crate) fn row_json(row: &SyncRow) -> Result<Value, SyncError> {
-    let data: Value = serde_json::from_str(&row.data)
-        .map_err(|e| SyncError::Rejected(format!("nodo dañado {}: {e}", row.id)))?;
+    let data: Value = serde_json::from_str(&row.data).map_err(|e| {
+        SyncError::Rejected(tf!("nodo dañado {}: {e}", "damaged item {}: {e}", row.id))
+    })?;
     Ok(json!({
         "id": row.id.to_string(),
         "parent_id": row.parent_id.map(|p| p.to_string()),
@@ -66,7 +101,12 @@ pub(crate) fn row_json(row: &SyncRow) -> Result<Value, SyncError> {
 }
 
 pub(crate) fn to_remote(item: ItemRow) -> Result<RemoteRow, SyncError> {
-    let bad = |what: &str| SyncError::Rejected(format!("fila inválida del servidor ({what})"));
+    let bad = |what: &str| {
+        SyncError::Rejected(tf!(
+            "fila inválida del servidor ({what})",
+            "invalid row from the server ({what})"
+        ))
+    };
     let id: NodeId = item.id.parse().map_err(|_| bad("id"))?;
     let parent_id = item
         .parent_id
@@ -87,8 +127,12 @@ pub(crate) fn to_remote(item: ItemRow) -> Result<RemoteRow, SyncError> {
 }
 
 pub(crate) fn session_from(value: Value) -> Result<Session, SyncError> {
-    let token: TokenResponse = serde_json::from_value(value)
-        .map_err(|e| SyncError::Rejected(format!("respuesta de sesión inválida: {e}")))?;
+    let token: TokenResponse = serde_json::from_value(value).map_err(|e| {
+        SyncError::Rejected(tf!(
+            "respuesta de sesión inválida: {e}",
+            "invalid session response: {e}"
+        ))
+    })?;
     Ok(Session {
         access_token: token.access_token,
         refresh_token: token.refresh_token,
@@ -103,7 +147,7 @@ pub(crate) fn format_ms(ms: i64) -> Result<String, SyncError> {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
         .ok()
         .and_then(|t| t.format(&Rfc3339).ok())
-        .ok_or_else(|| SyncError::Rejected(format!("fecha inválida: {ms}")))
+        .ok_or_else(|| SyncError::Rejected(tf!("fecha inválida: {ms}", "invalid date: {ms}")))
 }
 
 /// Texto RFC 3339 de Postgres → milisegundos.
@@ -131,28 +175,43 @@ pub(crate) fn http_error(status: u16, body: &Value, auth: bool) -> SyncError {
         return SyncError::Unavailable(format!("error {status}"));
     }
     let friendly = match code {
-        "invalid_credentials" | "invalid_grant" if auth => Some(WRONG_CREDENTIALS),
-        "email_not_confirmed" => {
-            Some("Falta confirmar el correo: revisa tu bandeja (y la de spam).")
+        "invalid_credentials" | "invalid_grant" if auth => Some(wrong_credentials()),
+        "email_not_confirmed" => Some(t!(
+            "Falta confirmar el correo: revisa tu bandeja (y la de spam).",
+            "Your email is not confirmed yet: check your inbox (and spam)."
+        )),
+        "user_already_exists" | "email_exists" => Some(t!(
+            "Ya existe una cuenta con ese correo. Usa «Entrar».",
+            "An account with that email already exists. Use “Sign in”."
+        )),
+        "same_password" => Some(t!(
+            "La contraseña nueva debe ser distinta de la actual.",
+            "The new password must be different from the current one."
+        )),
+        "otp_expired" => Some(t!(
+            "El código no es válido o ya venció. Pide uno nuevo.",
+            "The code is not valid or has expired. Request a new one."
+        )),
+        "weak_password" => Some(weak_password()),
+        "email_address_invalid" | "validation_failed" => {
+            Some(t!("El correo no es válido.", "The email is not valid."))
         }
-        "user_already_exists" | "email_exists" => {
-            Some("Ya existe una cuenta con ese correo. Usa «Entrar».")
-        }
-        "same_password" => Some("La contraseña nueva debe ser distinta de la actual."),
-        "otp_expired" => Some("El código no es válido o ya venció. Pide uno nuevo."),
-        "weak_password" => Some(WEAK_PASSWORD),
-        "email_address_invalid" | "validation_failed" => Some("El correo no es válido."),
-        "over_email_send_rate_limit" | "over_request_rate_limit" => {
-            Some("Demasiados intentos seguidos. Espera un rato y vuelve a intentar.")
-        }
-        "refresh_token_not_found" | "refresh_token_already_used" | "session_not_found" => {
-            Some("La sesión venció. Vuelve a entrar.")
-        }
+        "over_email_send_rate_limit" | "over_request_rate_limit" => Some(t!(
+            "Demasiados intentos seguidos. Espera un rato y vuelve a intentar.",
+            "Too many attempts in a row. Wait a while and try again."
+        )),
+        "refresh_token_not_found" | "refresh_token_already_used" | "session_not_found" => Some(t!(
+            "La sesión venció. Vuelve a entrar.",
+            "Your session expired. Sign in again."
+        )),
         _ => None,
     };
     let text = friendly.map(str::to_owned).unwrap_or_else(|| {
         if message.is_empty() {
-            format!("el servidor respondió {status}")
+            tf!(
+                "el servidor respondió {status}",
+                "the server replied {status}"
+            )
         } else {
             message
         }

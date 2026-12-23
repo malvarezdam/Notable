@@ -1,5 +1,7 @@
 # Privacidad
 
+**Español** · [English](PRIVACY.en.md)
+
 Notable está hecho para que tus notas sean tuyas.
 
 ## Sin cuenta (por defecto)
