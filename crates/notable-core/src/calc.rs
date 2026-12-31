@@ -629,5 +629,5 @@ fn average(entries: &[Entry]) -> Option<f64> {
         .iter()
         .filter_map(|e| e.grade.map(|g| (e.weight * g, e.weight)))
         .fold((0.0, 0.0), |(s, w), (eg, ew)| (s + eg, w + ew));
-    (weight > 0.0).then(|| sum / weight)
+    (weight > 0.0).then_some(sum / weight)
 }
