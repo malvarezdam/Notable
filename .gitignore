@@ -2,6 +2,9 @@
 /target/
 **/target/
 
+# Ejecutable portable (scripts/portable.ps1)
+/*.exe
+
 # Node / frontend
 node_modules/
 dist/

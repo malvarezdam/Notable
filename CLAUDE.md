@@ -62,6 +62,7 @@ cargo clippy --workspace --exclude notable-ui --all-targets -- -D warnings
 cargo clippy -p notable-ui --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p notable-ui --target wasm32-unknown-unknown --features web -- -D warnings
 cd app/src-tauri && cargo tauri dev
+powershell -ExecutionPolicy Bypass -File scripts/portable.ps1  # .exe portable en la carpeta principal
 cd app/src-tauri && cargo tauri android build --apk --target aarch64   # requiere Modo para desarrolladores de Windows
 ```
 

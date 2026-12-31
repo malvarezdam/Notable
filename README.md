@@ -126,6 +126,7 @@ cargo test --workspace --exclude notable-ui   # pruebas
 cd app/src-tauri && cargo tauri dev           # la app en modo desarrollo
 cd app && trunk serve --features web          # la versión web en modo desarrollo
 cd app/src-tauri && cargo tauri build --no-bundle  # ejecutable de escritorio (target/release)
+powershell -ExecutionPolicy Bypass -File scripts/portable.ps1  # lo mismo en Windows, y deja el .exe en la carpeta principal
 ```
 
 Para Android y la configuración de Supabase, ver [docs/CONFIGURACION.md](docs/CONFIGURACION.md).
